@@ -70,3 +70,61 @@ rows the vendor corrected after we cached them, e.g. a late dividend.
   for those is an occasional `--refresh`.
 So the overlap size trades catching late corrections against keeping history stable. 10 days
 covers the usual case (dividends posted a day or two late).
+
+## 2026-11-26: Phase 2 warm-up (EWMA vol, execution timing)
+
+**Q1. What happens to a rolling 60-day vol estimate on day 61 after a −12% crash day, and
+why does it matter when weights are target_vol / σ?**
+
+*Avi:* On day 61 the −12% drop leaves the window, so vol is suddenly smaller and a higher
+weight is assigned even though the market may still be uncertain.
+
+*Feedback:* Correct. The estimate falls off a cliff on a date set by window arithmetic, not by
+the market, so positions jump and trading spikes that day. EWMA fades the crash day smoothly
+(half weight after one half-life, a quarter after two).
+
+**Q2. Weights are decided at the close of t and traded at the open of t+1. What does a
+backtest assume if it applies the new weights to the close-to-close return?**
+
+*Avi (after a worked example):* Old weight 50%, new weight 100%, close(t) $100, open(t+1) $98,
+close(t+1) $99. Naive backtest: 100% × (99/100 − 1) = **−1%**. Reality: start with $100, $50
+invested; overnight it drops to $49 (−2%), NAV $99; rebalance to 100% at the open; then
+×99/98, NAV = 99 × 99/98 = $100.0102, i.e. **+0.01%**.
+
+*Feedback:* Exactly right, including rebalancing the NAV you actually have at the open. The
+naive version uses the close both to decide and to trade, which is look-ahead. Overnight returns
+belong to the *old* weights (dividends too, since whoever held at the previous close receives
+them); intraday returns belong to the new weights. The engine models each day as those two legs,
+with costs charged on the open-price trade.
+
+**Decision:** assets without enough history for every lookback get no signal (weight 0) until
+they do (option (a); recorded in PLAN.md §1).
+
+## 2026-11-29: Time-series momentum
+
+**Q1. With `signal_type: sign` and four lookbacks, what values can the signal take? Long-only,
+what does −0.5 turn into? What does +0.5 say?**
+
+*Avi:* −1, 0 or 1. −0.5 means sell. +0.5 means the ETF has recently been trending up.
+
+*Feedback:* Partly right. Each lookback gives ±1, but the signal is their *average*: a sum of
+four ±1s is −4, −2, 0, 2 or 4, so the signal is one of **−1, −0.5, 0, +0.5, +1**. Long-only means
+any signal ≤ 0 gives weight 0: hold none. That is "sell" only if we currently hold some, and
+never a short. +0.5 means 3 of 4 horizons are up and one is down, e.g. up over 3/6/12 months but
+down over the last month: an uptrend with a recent pullback, so a weaker signal than +1.
+
+**Q2. Why does `scaled` divide by σ·√(L/252)?**
+
+*Avi:* Dividing by vol adjusts for risk. σ is annualised, so √(L/252) converts it to the
+period L.
+
+*Feedback:* Correct. σ·√(L/252) is the typical size of an L-day move, so the ratio counts
+standard deviations. +5% over 63 days is 1.67 sd for IEF (σ 6%) but 0.67 sd for GLD (σ 15%).
+√time scaling assumes independent daily returns.
+
+## 2026-11-30: Data gaps
+
+**Decision:** halt and alert on a data gap (ADR 0005). Code review found that one missing bar
+made the 252-day lookback NaN for 252 sessions, forcing the asset to weight 0 for about a year,
+and in live trading would have sold the position after a vendor glitch. Spanning the gap with
+endpoint prices was rejected because a dividend on the missing day would be silently lost.

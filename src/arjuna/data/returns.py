@@ -42,3 +42,14 @@ def max_return_mismatch(bars: pd.DataFrame, adj_close: pd.Series) -> float:
     theirs = adj_close.pct_change()
     diff = (ours - theirs).abs().dropna()
     return float(diff.max()) if len(diff) else 0.0
+
+
+def total_returns_frame(
+    close: pd.DataFrame, div_cash: pd.DataFrame, split_factor: pd.DataFrame
+) -> pd.DataFrame:
+    """Wide (session x symbol) version of ``total_returns``: same formula, column by column.
+
+    A missing session (NaN close) makes that day's and the next day's return NaN; a return is
+    never computed across a gap.
+    """
+    return split_factor * (close + div_cash) / close.shift(1) - 1.0

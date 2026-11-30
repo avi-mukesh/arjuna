@@ -1,0 +1,112 @@
+"""Look-ahead guard (CLAUDE.md: the #1 bug to prevent).
+
+For each function that turns market data into signals, vol or weights: compute it on the full
+panel, then again after scrambling every row *after* t. Rows up to and including t must be
+identical. Every new signal must be registered in ``FUNCTIONS``.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections.abc import Callable
+
+import numpy as np
+import pandas as pd
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from arjuna.data.panel import PricePanel, build_panel
+from arjuna.signals.momentum import SignalType, momentum_signal
+from arjuna.signals.volatility import ewma_vol, floor_vol
+from tests.unit.bars_helpers import CAL, make_panel_bars
+
+PANEL = build_panel(
+    make_panel_bars(dt.date(2021, 1, 4), dt.date(2023, 12, 29), seed=7),
+    CAL,
+    dt.date(2021, 1, 1),
+    dt.date(2023, 12, 31),
+)
+
+
+def _momentum(panel: PricePanel, signal_type: SignalType) -> pd.DataFrame:
+    returns = panel.total_returns()
+    vol = floor_vol(ewma_vol(returns, halflife=60), min_vol=0.05)
+    return momentum_signal(returns, vol, (21, 63, 126, 252), signal_type)
+
+
+FUNCTIONS: dict[str, Callable[[PricePanel], pd.DataFrame]] = {
+    "total_returns": lambda p: p.total_returns(),
+    "ewma_vol": lambda p: ewma_vol(p.total_returns(), halflife=60),
+    "ewma_vol_short": lambda p: ewma_vol(p.total_returns(), halflife=5),
+    "momentum_sign": lambda p: _momentum(p, "sign"),
+    "momentum_scaled": lambda p: _momentum(p, "scaled"),
+}
+
+
+def scramble_after(panel: PricePanel, t: pd.Timestamp, seed: int) -> PricePanel:
+    """Replace everything after t with wild, shuffled data; leave rows <= t untouched."""
+    rng = np.random.default_rng(seed)
+    future = panel.close.index > t
+    n = int(future.sum())
+
+    def mess(frame: pd.DataFrame, low: float, high: float, offset: float = 0.0) -> pd.DataFrame:
+        out = frame.copy()
+        shuffled = out.loc[future].to_numpy()[rng.permutation(n)] + offset
+        out.loc[future] = shuffled * rng.uniform(low, high, size=shuffled.shape)
+        return out
+
+    return PricePanel(
+        open=mess(panel.open, 0.2, 5.0),
+        close=mess(panel.close, 0.2, 5.0),
+        div_cash=mess(panel.div_cash, 0.0, 3.0, offset=0.5),
+        split_factor=mess(panel.split_factor, 1.0, 3.0),
+    )
+
+
+@pytest.mark.parametrize("name", list(FUNCTIONS))
+@settings(max_examples=15, deadline=None)
+@given(pos=st.integers(min_value=5, max_value=len(PANEL.sessions) - 2), seed=st.integers(0, 10_000))
+def test_output_at_t_ignores_the_future(name: str, pos: int, seed: int) -> None:
+    # for each registered function, hypothesis picks a random cut-off date t and a random
+    # seed, 15 times. It runs the function on the real panel and again on a panel where
+    # every row after t is scrambled. The output up to t must be identical.
+    fn = FUNCTIONS[name]
+    t = PANEL.sessions[pos]
+    original = fn(PANEL).loc[:t]
+    scrambled = fn(scramble_after(PANEL, t, seed)).loc[:t]
+    pd.testing.assert_frame_equal(original, scrambled)
+
+
+@pytest.mark.parametrize("name", list(FUNCTIONS))
+def test_truncated_history_gives_same_answer(name: str) -> None:
+    """Computing on data up to t (as live does) equals the full-history result at t."""
+    fn = FUNCTIONS[name]
+    for t in PANEL.sessions[[100, 400, 700]]:
+        # backtest style - compute on full history, then keep rows up to t
+        full = fn(PANEL).loc[:t]
+        # live-style - compute on history that ends at t
+        truncated = fn(PANEL.up_to(t.date()))
+        # the two must match - this catches results that depend on how much data comes after t
+        # such as length-based rules or dropped empty columns
+        # also catches code that breaks on short history, as live trading would on day one
+        pd.testing.assert_frame_equal(full, truncated)
+
+
+def test_scramble_changes_only_the_future() -> None:
+    """Guard the guard: rows after t must change and rows up to t must not."""
+    t = PANEL.sessions[300]
+    scrambled = scramble_after(PANEL, t, seed=1)
+    after = PANEL.close.index > t
+    for name in ("open", "close", "div_cash", "split_factor"):
+        original, messed = getattr(PANEL, name), getattr(scrambled, name)
+        pd.testing.assert_frame_equal(
+            # getattr(PANEL, "close") is the same as PANEL.close: rows <=t must match exactly
+            original.loc[:t],
+            messed.loc[:t],
+        )
+        # at least one future value of this field differs (fillna: NaN != NaN in allclose)
+        assert not np.allclose(
+            original.loc[after].fillna(0).to_numpy(),
+            messed.loc[after].fillna(0).to_numpy(),
+        ), f"scramble_after left future {name} unchanged"

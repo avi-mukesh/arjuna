@@ -13,6 +13,10 @@ def new_run_id() -> str:
     return uuid.uuid4().hex[:12]
 
 
+def _stderr_logger(*_args: object) -> structlog.PrintLogger:
+    return structlog.PrintLogger(file=sys.stderr)
+
+
 def configure_logging(
     run_id: str | None = None, *, level: int = logging.INFO, json: bool = False
 ) -> str:
@@ -29,7 +33,9 @@ def configure_logging(
             renderer,
         ],
         wrapper_class=structlog.make_filtering_bound_logger(level),
-        logger_factory=structlog.PrintLoggerFactory(file=sys.stderr),
+        # Look up sys.stderr when each logger is made, not once here: if it is swapped (test
+        # runners, CLI capture) a stored reference can point at a closed stream.
+        logger_factory=_stderr_logger,
         cache_logger_on_first_use=False,
     )
     structlog.contextvars.clear_contextvars()

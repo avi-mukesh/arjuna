@@ -57,3 +57,38 @@ class FakeProvider:
         self.calls.append((symbol, start, end))
         df = self._bars[symbol]
         return df[(df.index >= pd.Timestamp(start)) & (df.index <= pd.Timestamp(end))]
+
+
+def add_split(bars: pd.DataFrame, on: pd.Timestamp, ratio: float) -> None:
+    """Apply a ``ratio``-for-1 split in place, effective at the open of ``on``.
+
+    From ``on`` onward prices and per-share dividends shrink by ``ratio`` and volume grows by it;
+    ``split_factor`` is ``ratio`` on ``on`` only. The total return is unchanged.
+    """
+    after = bars.index >= on
+    bars.loc[after, ["open", "high", "low", "close", "div_cash"]] /= ratio
+    bars.loc[after, "volume"] *= ratio
+    bars.loc[on, "split_factor"] = ratio
+
+
+def make_panel_bars(
+    start: dt.date,
+    end: dt.date,
+    symbols: tuple[str, ...] = ("AAA", "BBB", "CCC"),
+    *,
+    seed: int = 0,
+) -> dict[str, pd.DataFrame]:
+    """Bars for several symbols with a few dividends.
+
+    The first symbol has a 2-for-1 split halfway through; the last symbol lists ~1/3 of the way in.
+    """
+    out: dict[str, pd.DataFrame] = {}
+    for i, sym in enumerate(symbols):
+        bars = make_bars(start, end, seed=seed + i, start_price=50.0 + 25 * i, calendar=CAL)
+        bars.loc[bars.index[::63], "div_cash"] = 0.2 + 0.1 * i  # quarterly-ish dividends
+        if i == 0:
+            add_split(bars, bars.index[len(bars) // 2], ratio=2.0)
+        if i == len(symbols) - 1:
+            bars = bars.iloc[len(bars) // 3 :]
+        out[sym] = bars
+    return out

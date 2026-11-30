@@ -21,6 +21,10 @@ For each asset *i* and each lookback L ∈ `signal.lookbacks` (default `[21, 63,
 
 The final signal for each asset is the average across lookbacks, so it lies in [−1, 1].
 
+**Insufficient history (decided 2026-11-26):** an asset gets no signal (NaN, so weight 0) until *every* lookback, and its vol estimate, has enough data. Early in the backtest that means fewer assets (e.g. UUP until ~March 2008). Never average over only the available lookbacks.
+
+**Data gaps (decided 2026-11-30):** a session missing *after* an asset's first bar (a vendor gap, or data that stops early) is never tolerated. Building the price panel raises `PanelGapError`; the backtest refuses to run and the live runner halts and alerts without trading. Fix the data, then rerun (ADR 0005).
+
 ### Volatility estimate
 EWMA of daily returns with `vol.halflife` (default 60 days), annualised. Floor it at `vol.min_vol` so that very low-vol assets don't get huge positions.
 
@@ -57,7 +61,7 @@ CAGR, annualised vol, Sharpe, Sortino, max drawdown and its duration, Calmar, an
 Steps on each scheduled run:
 1. Check the trading calendar. Exit if it's not a rebalance day.
 2. Check the kill switch. If it's engaged, or the check errors, exit and alert.
-3. Pull fresh daily bars, then compute target weights with the *same* strategy function.
+3. Pull fresh daily bars, then compute target weights with the *same* strategy function. If the price panel has a gap (`PanelGapError`), halt and alert without trading (ADR 0005).
 4. **Reconcile** broker positions against the last stored expected positions. If they differ beyond tolerance, halt and alert.
 5. Plan orders (band, rounding, min notional), then run pre-trade risk checks:
    - max order notional
