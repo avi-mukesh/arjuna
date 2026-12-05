@@ -28,6 +28,8 @@ The final signal for each asset is the average across lookbacks, so it lies in [
 ### Volatility estimate
 EWMA of daily returns with `vol.halflife` (default 60 days), annualised. Floor it at `vol.min_vol` so that very low-vol assets don't get huge positions.
 
+**One σ everywhere (decided 2026-11-30):** the *floored* vol is used both in sizing and in the `scaled` signal. Below 5% we don't trust the estimate, so we don't use it to judge trend strength either. This only matters for `scaled` when raw vol < 5% (since 2008: TIP 45% of days, IEF 21%, UUP 5%), and can only make those positions smaller. It is not a sweep parameter.
+
 ### Sizing
 - Per-asset: w_i = s_i · (σ_target_asset / σ_i), where σ_target_asset = `sizing.target_vol` / √N (a naive equal-risk split that ignores correlation).
 - Portfolio overlay (`sizing.portfolio_scaling: true`): estimate the covariance (EWMA), then scale all weights so ex-ante portfolio vol = `sizing.target_vol`.
@@ -35,6 +37,13 @@ EWMA of daily returns with `vol.halflife` (default 60 days), annualised. Floor i
   - `max_weight_per_asset`
   - `max_gross_leverage` (default 1.0)
   - `allow_short` (default **false**: long/flat). Starting long/flat works with a cash account and needs no margin.
+- **Implementation details (2026-12-01, `portfolio/`, ADR 0006):**
+  - N is N_t, the number of assets with a signal at t (late listings join when they get one). Long-only zeroes negative signals but they still count in N.
+  - Order: long-only on the signal → per-asset sizing → overlay → per-asset cap → gross cap. Long-only goes first so the overlay measures the positions actually held; the gross cap scales the whole row proportionally (keeps the risk balance).
+  - The overlay's covariance is D·ρ·D: EWMA correlation (half-life `vol.halflife`, zero-mean) with the *floored* vols on the diagonal. A day whose correlation matrix isn't positive semi-definite is repaired by eigenvalue clipping (never needed on the real data).
+  - Constraints win over the target: a capped book runs below `target_vol` (real data: median ex-ante vol 7.7%).
+- **Overlay scales both ways (decided 2026-12-03):** when the book is quieter than target the overlay scales weights *up* (k > 1), not only down. The caps still bound it. Since 2008 k > 1 on 52% of days, mostly when few assets have positive signals (30 Jun 2022: k = 3.18, DBC 0.056 → 0.177; with down-only it would have stayed at 0.056).
+- **Scale-up capped at 2× (decided 2026-12-03, code review):** `sizing.max_overlay_scale` (default 2.0) limits k on the way up; down is unlimited. Without it, a lone held asset is sized to target_vol/σ whatever its signal, so +0.05 and +1 give the same position (154 days since 2008). The cap binds on 15% of days; 30 Jun 2022 becomes DBC 0.111, UUP 0.25.
 
 ### Rebalancing
 - `rebalance.frequency: weekly` (default; signals are computed on the last trading day of the week).

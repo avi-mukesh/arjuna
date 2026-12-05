@@ -16,7 +16,10 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from arjuna.config.schema import ConstraintsConfig, SizingConfig
 from arjuna.data.panel import PricePanel, build_panel
+from arjuna.portfolio.correlation import ewma_correlation
+from arjuna.portfolio.sizing import size_positions
 from arjuna.signals.momentum import SignalType, momentum_signal
 from arjuna.signals.volatility import ewma_vol, floor_vol
 from tests.unit.bars_helpers import CAL, make_panel_bars
@@ -35,12 +38,30 @@ def _momentum(panel: PricePanel, signal_type: SignalType) -> pd.DataFrame:
     return momentum_signal(returns, vol, (21, 63, 126, 252), signal_type)
 
 
+# Loose limits: with the real 0.25 cap the test panel's weights are almost always capped, which
+# would hide a leak in the overlay. Here every sizing step shows in the output. Long-short
+# matters too: long-only often holds a single asset, where correlation drops out entirely, so
+# only the long-short variant reliably catches an overlay that peeks at tomorrow.
+LOOSE = ConstraintsConfig(max_weight_per_asset=1.0, max_gross_leverage=3.0)
+
+
+def _weights(panel: PricePanel, constraints: ConstraintsConfig) -> pd.DataFrame:
+    returns = panel.total_returns()
+    vol = floor_vol(ewma_vol(returns, halflife=60), min_vol=0.05)
+    signal = momentum_signal(returns, vol, (21, 63, 126, 252), "scaled")
+    corr = ewma_correlation(returns, halflife=60)
+    return size_positions(signal, vol, corr, SizingConfig(), constraints)
+
+
 FUNCTIONS: dict[str, Callable[[PricePanel], pd.DataFrame]] = {
     "total_returns": lambda p: p.total_returns(),
     "ewma_vol": lambda p: ewma_vol(p.total_returns(), halflife=60),
     "ewma_vol_short": lambda p: ewma_vol(p.total_returns(), halflife=5),
     "momentum_sign": lambda p: _momentum(p, "sign"),
     "momentum_scaled": lambda p: _momentum(p, "scaled"),
+    "ewma_correlation": lambda p: ewma_correlation(p.total_returns(), halflife=60).to_frame(),
+    "weights_long_only": lambda p: _weights(p, LOOSE),
+    "weights_long_short": lambda p: _weights(p, LOOSE.model_copy(update={"allow_short": True})),
 }
 
 

@@ -14,6 +14,7 @@ vol:
 sizing:
   target_vol: 0.10          # annualised portfolio vol target
   portfolio_scaling: true   # rescale to target using EWMA covariance
+  max_overlay_scale: 2.0    # overlay scales up at most 2x (down is unlimited)
 
 constraints:
   max_weight_per_asset: 0.25

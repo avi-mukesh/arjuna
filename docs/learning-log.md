@@ -128,3 +128,47 @@ standard deviations. +5% over 63 days is 1.67 sd for IEF (σ 6%) but 0.67 sd for
 made the 252-day lookback NaN for 252 sessions, forcing the asset to weight 0 for about a year,
 and in live trading would have sold the position after a vendor glitch. Spanning the gap with
 endpoint prices was rejected because a dividend on the missing day would be silently lost.
+
+**Decision (2026-11-30):** the scaled signal uses the *floored* vol, the same σ as sizing. The
+per-asset cap of 0.25 absorbs most of the difference; it only bites for moderate trends in TIP,
+IEF and UUP when their vol is below 5%. Not added as a sweep parameter, since every extra trial
+counts against the deflated Sharpe ratio.
+
+## 2026-12-01: Volatility targeting
+
+**Q1. Each of 12 ETFs is sized to contribute 2.9% vol (10% / √12). What is portfolio vol if
+they are (a) uncorrelated, (b) perfectly correlated? Which does dividing by √N assume?**
+
+*Avi:* (a) Variances add: √(12 × 2.9²) ≈ 10%. (b) With K_P = 0.5·K₁ + 0.5·K₂ and ρ = 1 the
+portfolio vol is still 2.9%. (c) √N assumes no correlation; the real portfolio is riskier because
+assets tend to be positively correlated.
+
+*Feedback:* (a) and (c) right. (b) mixed two setups: the 2.9% already includes the weight
+(w·σ = 2.9%), so positions *add* (K_P = X₁ + X₂), not average. With ρ = 1 vols add: 12 × 2.9% ≈
+35%. In general vol_P = 2.9% · √(N + N(N−1)ρ): 10% at ρ = 0, ≈ 21% at ρ = 0.3. On (c): stock/bond
+correlation was negative for most of 2000–2021, but correlations jump towards 1 in crises, and a
+long-only book has nothing to offset them. Hence the portfolio overlay: √N sets the *relative*
+sizes, the covariance overlay sets the *level*.
+
+**Q2. Weights sum to 1.6, the cap is 1.0. Scale all down equally, or trim the biggest?**
+
+*Avi:* Scale all by the same factor, to keep equal risk per ETF. Trimming only the largest (e.g.
+one 0.25 weight among 99 of 0.01) would leave that asset contributing very different risk.
+
+*Feedback:* Correct. In vol-targeted sizing the biggest weights are the *quietest* assets (bonds),
+so trimming only them would tilt risk towards equities and commodities. The per-asset cap (0.25)
+*does* trim the biggest on purpose: it's a concentration guard against trusting one very low vol
+estimate, accepted at the cost of slightly unequal risk.
+
+**Decision (2026-12-03):** the portfolio overlay scales weights both *up* and down, so the
+portfolio aims for the same risk every day, within the 0.25-per-asset and 1.0-gross caps. The
+alternative, scaling only down, would bet less when few trends are on. Example: 30 Jun 2022,
+only DBC and UUP long, forecast vol 3.1%, k = 3.18. Up and down gives DBC 0.177, UUP 0.25 (vol
+4.8%). Down-only gives DBC 0.056, UUP 0.25 (vol 2.3%). Accepted cost: in such periods most of
+the risk sits in the few assets still trending, here mainly DBC.
+
+**Decision (2026-12-03, from code review):** the overlay's scale-*up* is capped at 2×
+(`sizing.max_overlay_scale`); scaling down stays unlimited. Uncapped, a lone held asset is sized
+to target_vol / σ whatever its signal, so a +0.05 and a +1 signal gave the same position (154
+days since 2008). With the cap, 30 Jun 2022 becomes DBC 0.111 (not 0.177), UUP 0.25. ADR 0006
+records the whole sizing pipeline.

@@ -108,6 +108,9 @@ class SizingConfig(StrictModel):
     """Annualised portfolio vol target."""
     portfolio_scaling: bool = True
     """Rescale weights so ex-ante portfolio vol (EWMA covariance) equals target_vol."""
+    max_overlay_scale: Annotated[float, Field(ge=1.0)] = 2.0
+    """Most the overlay may scale weights *up* (scaling down is unlimited). Stops a lone weak
+    signal from being blown up to full size when few assets are held (ADR 0006)."""
 
 
 class ConstraintsConfig(StrictModel):

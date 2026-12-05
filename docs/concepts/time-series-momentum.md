@@ -15,7 +15,8 @@ when they don't.
 
 ## Formula
 With r(t−L, t) the total return from the close L sessions before t to the close of t (dividends
-included, compounded from daily returns) and σₜ the annualised EWMA vol known at t:
+included, compounded from daily returns) and σₜ the annualised EWMA vol known at t, floored at
+`vol.min_vol` (the same σ sizing uses; PLAN.md §1):
 
 - **sign:** s_L = sign(r(t−L, t)) ∈ {−1, 0, +1}
 - **scaled:** s_L = clip( r(t−L, t) / (σₜ · √(L/252)), −2, 2 ) / 2 ∈ [−1, 1]

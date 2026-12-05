@@ -170,3 +170,11 @@ def test_initial_deployment_cap_may_equal_normal_cap() -> None:
 def test_env_broker_mismatch_rejected(env: str, broker: str) -> None:
     with pytest.raises(ValidationError, match="not allowed"):
         EnvironmentConfig.model_validate({"env": env, "broker": broker, "risk": RISK})
+
+
+def test_overlay_scale_cap_cannot_force_scaling_down() -> None:
+    from arjuna.config.schema import SizingConfig
+
+    assert SizingConfig().max_overlay_scale == 2.0
+    with pytest.raises(ValidationError):
+        SizingConfig(max_overlay_scale=0.9)

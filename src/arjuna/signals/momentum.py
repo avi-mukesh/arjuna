@@ -53,9 +53,10 @@ def momentum_signal(
     """Average time-series momentum signal across ``lookbacks``, in [-1, 1].
 
     ``returns`` are daily simple total returns; ``vol`` is annualised vol on the same rows and
-    columns, normally floored (``floor_vol``). It must be positive wherever it is known: zero
-    vol would turn any tiny move into a full-strength scaled signal. ``vol`` also gates the
-    signal: no vol estimate at t means no signal at t, for both signal types.
+    columns. The strategy passes the floored vol (``floor_vol``), the same vol sizing uses
+    (PLAN.md section 1). It must be positive wherever it is known: zero vol would turn any tiny
+    move into a full-strength scaled signal. ``vol`` also gates the signal: no vol estimate at
+    t means no signal at t, for both signal types.
     """
     if not lookbacks:
         raise ValueError("need at least one lookback")
