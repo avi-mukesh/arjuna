@@ -29,3 +29,4 @@ backtest:
   start: 2008-01-01
   end: null                 # null = latest available
   initial_capital: 100000
+  extra_slippage_bps: 2.0  # post-open fill vs official open (ADR 0003); calibrate in Phase 7

@@ -16,13 +16,16 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from arjuna.backtest.engine import run_backtest
 from arjuna.config.schema import ConstraintsConfig, SizingConfig
 from arjuna.data.panel import PricePanel, build_panel
 from arjuna.portfolio.correlation import ewma_correlation
 from arjuna.portfolio.sizing import size_positions
 from arjuna.signals.momentum import SignalType, momentum_signal
 from arjuna.signals.volatility import ewma_vol, floor_vol
+from arjuna.strategies.trend_following import TrendFollowing
 from tests.unit.bars_helpers import CAL, make_panel_bars
+from tests.unit.strategy_helpers import make_config
 
 PANEL = build_panel(
     make_panel_bars(dt.date(2021, 1, 4), dt.date(2023, 12, 29), seed=7),
@@ -53,6 +56,25 @@ def _weights(panel: PricePanel, constraints: ConstraintsConfig) -> pd.DataFrame:
     return size_positions(signal, vol, corr, SizingConfig(), constraints)
 
 
+# The whole strategy, end to end, with the same loose long-short limits as above.
+STRATEGY_CONFIG = make_config(
+    signal={"signal_type": "scaled"},
+    constraints={"max_weight_per_asset": 1.0, "max_gross_leverage": 3.0, "allow_short": True},
+)
+
+BACKTEST_CONFIG = make_config(
+    signal={"signal_type": "scaled"},
+    constraints={"max_weight_per_asset": 1.0, "max_gross_leverage": 3.0},
+    backtest={"start": "2021-03-01"},  # before every cut-off the truncation test uses
+)
+
+
+def _backtest(panel: PricePanel) -> pd.DataFrame:
+    """NAV, holdings and trades: a day's fill may use that day's open, never a later price."""
+    res = run_backtest(BACKTEST_CONFIG, panel, CAL)
+    return pd.concat([res.nav, res.weights.add_prefix("w_"), res.trades.add_prefix("t_")], axis=1)
+
+
 FUNCTIONS: dict[str, Callable[[PricePanel], pd.DataFrame]] = {
     "total_returns": lambda p: p.total_returns(),
     "ewma_vol": lambda p: ewma_vol(p.total_returns(), halflife=60),
@@ -62,6 +84,8 @@ FUNCTIONS: dict[str, Callable[[PricePanel], pd.DataFrame]] = {
     "ewma_correlation": lambda p: ewma_correlation(p.total_returns(), halflife=60).to_frame(),
     "weights_long_only": lambda p: _weights(p, LOOSE),
     "weights_long_short": lambda p: _weights(p, LOOSE.model_copy(update={"allow_short": True})),
+    "strategy_trend_following": lambda p: TrendFollowing().weight_history(p, STRATEGY_CONFIG),
+    "backtest": _backtest,
 }
 
 

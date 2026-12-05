@@ -172,3 +172,36 @@ the risk sits in the few assets still trending, here mainly DBC.
 to target_vol / σ whatever its signal, so a +0.05 and a +1 signal gave the same position (154
 days since 2008). With the cap, 30 Jun 2022 becomes DBC 0.111 (not 0.177), UUP 0.25. ADR 0006
 records the whole sizing pipeline.
+
+## 2026-12-05: Backtest engine (drift, no-trade band)
+
+**Q1. Rebalance to SPY 0.50 / cash 0.50; SPY is +10% a week later. (a) SPY's weight? (b) The
+trade back to 0.50? (c) What does an engine that assumes weights sit at target every day get
+wrong?**
+
+*Avi:* (a) 0.55 / 1.05 = 0.524. (b) Sell 0.024 of SPY. (c) Not sure.
+
+*Feedback:* (a) and (b) right. (c) Assuming weights stay at target means silently rebalancing
+*every day, for free*:
+- **Costs:** the drift-correcting trades never happen, so their costs are never charged. Worse,
+  the band compares the target with the *target* instead of the drifted holding, so the 0.024
+  sell in (b) is missed entirely.
+- **Returns:** a daily-rebalanced book trims winners every day. If SPY rises 1.92% a day for
+  five days (+10% in total), holding 0.50 without trading makes +5.00%, but resetting to 0.50
+  daily makes (1 + 0.5 × 1.92%)⁵ − 1 = +4.90%. In trends drift helps; in choppy markets it
+  hurts. Either way the lazy engine is backtesting a different strategy from the one we trade.
+
+**Q2. Band 0.02. (a) IEF target 0.24 → 0.25 → 0.24 → 0.25, starting at 0.24: trades with and
+without the band? (b) Hold 0.015 of DBC, target becomes 0: what happens?**
+
+*Avi:* (a) None with the band, three without. (b) The band stops us selling. Fix: check the band
+first, then floor the signal to 0.
+
+*Feedback:* (a) right: each move is 0.01, inside the band. (b) Right diagnosis; the fix needs
+rewording. The target is *already* 0 (long-only floors the signal before sizing), so flooring
+again changes nothing. The fix is an exception to the band: **a target of exactly 0 always
+trades** (a full exit), however small the holding. Without it, a sold-out trend can leave
+up to 0.02 of NAV per asset stranded indefinitely.
+
+**Decision:** the engine trades an asset when |target − holding| > band, *or* when the target
+is 0 and the holding isn't (full exit).

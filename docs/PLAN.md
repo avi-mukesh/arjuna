@@ -48,10 +48,11 @@ EWMA of daily returns with `vol.halflife` (default 60 days), annualised. Floor i
 ### Rebalancing
 - `rebalance.frequency: weekly` (default; signals are computed on the last trading day of the week).
 - **No-trade band:** only trade asset *i* if |w_target − w_current| > `rebalance.band` (default 0.02). This is the main turnover control.
+- **Full exits always trade (decided 2026-12-05):** if w_target = 0 and w_current ≠ 0, sell it all, even inside the band; otherwise a sold-out trend can strand up to 0.02 per asset. The band is judged against holdings at the decision close; traded assets go to target at the open (ADR 0008).
 - Signal at the close of *t*, execution at the open of *t+1*. Paper/live send notional `day` market orders a few minutes after the open; the backtest fills at the open plus extra slippage (ADR 0003).
 
 ### Costs (`backtest/costs.py`)
-Per-asset `half_spread_bps` + `slippage_bps` + `commission_per_share` (0 for Alpaca). The report must always show both gross and net results, plus the **cost drag**.
+Per-asset `half_spread_bps` + `slippage_bps` + `commission_per_share` (0 for Alpaca), plus `backtest.extra_slippage_bps` (default 2) on every trade for post-open fills (ADR 0003). The report must always show both gross and net results, plus the **cost drag**.
 
 ### Benchmarks
 SPY buy-and-hold, 60/40 SPY/IEF (rebalanced monthly), and an equal-weight universe.

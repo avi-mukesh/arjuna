@@ -139,6 +139,10 @@ class BacktestConfig(StrictModel):
     end: dt.date | None = None
     """Inclusive end date; ``None`` means "latest available data"."""
     initial_capital: PosFloat = 100_000.0
+    extra_slippage_bps: NonNegFloat = 2.0
+    """Charged on every trade on top of each asset's own costs: live orders fill a few minutes
+    after the open, not at the official open the backtest uses (ADR 0003). A placeholder until
+    Phase 7 measures the real gap from paper fills."""
 
     @model_validator(mode="after")
     def _start_before_end(self) -> Self:
