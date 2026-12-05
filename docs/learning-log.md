@@ -333,3 +333,21 @@ question "is one backtest's 0.76 just noise?" is handled by √(T − 1) in the 
 
 **Result:** SR\* = 0.08, DSR = 99.8%. The edge over zero is very likely real, but against 60/40's
 0.73 the PSR is only 55%: the case for the strategy is diversification, not a higher Sharpe.
+
+## 2026-12-05: Short selling
+
+**Q1.** Short 0.2 of $100,000 in TLT at $100; it pays a $0.30 dividend. What happens to NAV?
+**Q2.** A 0.5% borrow fee on an average 0.3 of NAV short: what does it cost a year? At 3%?
+
+*Avi:* Didn't follow the questions, and asked whether they were implementation details or a
+knowledge test.
+
+*Feedback:* Teaching questions, but Q1(b) wrongly asked whether the engine's formula handles it
+(that's for me to check). Answers: the short pays the dividend, 200 shares × $0.30 = −$60,
+and the total-return formula gets this automatically (+0.3% × −0.2). The fee costs 0.5% × 0.3
+= 0.15% of NAV a year; at 3% it's 0.9%, more than all trading costs.
+
+**Result:** long/short Sharpe 0.42 vs 0.76 long/flat. Shorts lost about 1.2% a year (whipsaws
+against assets that drift up) but made money in 2008 (+18.1% total vs +8.7%), Covid and 2022,
+turned monthly skew positive and correlation to SPY negative (−0.25). Better insurance, worse
+standalone strategy. Decision: keep long/flat for now.

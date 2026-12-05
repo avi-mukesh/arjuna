@@ -44,6 +44,8 @@ def run(
     band: float = 0.0,
     costs: CostModel | None = None,
     start_row: int = 1,
+    allow_short: bool = False,
+    borrow_fee: float = 0.0,
 ) -> BacktestResult:
     t = pd.DataFrame(targets, index=panel.sessions, columns=list(panel.symbols))
     return simulate(
@@ -56,6 +58,8 @@ def run(
         band=band,
         max_gross=1.0,
         costs=costs or CostModel.free(list(panel.symbols)),
+        allow_short=allow_short,
+        borrow_fee=borrow_fee,
     )
 
 
@@ -200,6 +204,78 @@ def test_input_checks() -> None:
     missing_open = panel_from({"X": [100, np.nan, 100]}, {"X": flat(3)})
     with pytest.raises(ValueError, match="no open price to trade"):
         run(missing_open, [[0.1]] * 3, [True, False, False])
+
+
+# ---------------------------------------------------------------- shorts
+
+
+def test_a_short_loses_when_the_price_rises() -> None:
+    """Short half the book at 100; the price closes at 110: NAV 100 - 0.5 x 10% x 100 = 95."""
+    panel = panel_from({"X": [100, 100]}, {"X": [100, 110]})
+    res = run(panel, [[-0.5], [-0.5]], [True, False], allow_short=True)
+    assert res.nav.iloc[0] == pytest.approx(95.0)
+    assert res.weights["X"].iloc[0] == pytest.approx(-55.0 / 95.0)  # the short grew
+
+
+def test_a_short_pays_the_dividend() -> None:
+    """Short 0.2 of NAV 100 at 100; a 0.30 dividend costs 0.2 x 0.3% x 100 = 0.06."""
+    panel = panel_from({"X": flat(3)}, {"X": flat(3)})
+    div = panel.div_cash.copy()
+    div.iloc[2, 0] = 0.30
+    panel = PricePanel(panel.open, panel.close, div, panel.split_factor)
+    res = run(panel, [[-0.2]] * 3, [True, False, False], allow_short=True)
+    assert res.nav.iloc[1] == pytest.approx(100.0 - 0.06)
+
+
+def test_borrow_fee_is_charged_on_shorts_held_overnight() -> None:
+    """2.52% a year is 0.01% a session; on a 50 short that's 0.005 per session."""
+    panel = panel_from({"X": flat(4)}, {"X": flat(4)})
+    res = run(panel, [[-0.5]] * 4, [True, False, False, False], allow_short=True, borrow_fee=0.0252)
+    # Day 1 trades into the short at the open: nothing held overnight yet, so no fee.
+    # The fee is on the short's dollar value, which stays 50 while the price is flat.
+    np.testing.assert_allclose(res.borrow_costs, [0.0, 0.005, 0.005])
+    assert res.nav.iloc[-1] == pytest.approx(100.0 - res.borrow_costs.sum())
+    longs = run(panel, [[0.5]] * 4, [True, False, False, False], borrow_fee=0.0252)
+    assert longs.borrow_costs.sum() == 0.0  # longs never pay it
+
+
+def test_flipping_from_long_to_short_trades_through_zero() -> None:
+    panel = panel_from({"X": flat(4)}, {"X": flat(4)})
+    res = run(panel, [[0.3], [0.3], [-0.3], [-0.3]], [True, True, True, False], allow_short=True)
+    np.testing.assert_allclose(res.trades["X"], [0.3, 0.0, -0.6])
+    np.testing.assert_allclose(res.weights["X"], [0.3, 0.3, -0.3])
+
+
+def test_a_short_that_loses_more_than_the_account_stops_the_backtest() -> None:
+    """Short 1 share (all of NAV 100) at 100; it closes at 210: NAV 200 - 210 = -10."""
+    panel = panel_from({"X": [100, 100]}, {"X": [100, 210]})
+    with pytest.raises(ValueError, match=r"NAV fell to -10\.00 at the close"):
+        run(panel, [[-1.0], [-1.0]], [True, False], allow_short=True)
+
+
+def test_a_gap_up_overnight_that_wipes_out_the_short_is_caught_at_the_open() -> None:
+    """Hold the short overnight; the next open is 250: NAV 200 - 250 = -50 before any trade."""
+    panel = panel_from({"X": [100, 100, 250]}, {"X": [100, 100, 250]})
+    with pytest.raises(ValueError, match="at the open"):
+        run(panel, [[-1.0]] * 3, [True, False, False], allow_short=True)
+
+
+def test_run_backtest_long_short_holds_shorts_and_gross_run_pays_no_fee() -> None:
+    panel = build_panel(
+        make_panel_bars(D(2021, 1, 4), D(2023, 12, 29), seed=11),
+        CAL,
+        D(2021, 1, 1),
+        D(2023, 12, 31),
+    )
+    config = make_config(constraints={"allow_short": True})
+    net = run_backtest(config, panel, CAL)
+    assert (net.weights.to_numpy() < 0).any()
+    assert net.borrow_costs.sum() > 0
+    assert (net.weights.abs().sum(axis=1) <= 1.0 + 0.05).all()  # gross cap, plus a little drift
+    gross = run_backtest(config, panel, CAL, with_costs=False)
+    assert gross.borrow_costs.sum() == 0.0
+    long_only = run_backtest(make_config(), panel, CAL)
+    assert long_only.borrow_costs.sum() == 0.0
 
 
 # ---------------------------------------------------------------- full run

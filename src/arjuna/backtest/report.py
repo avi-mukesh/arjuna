@@ -54,7 +54,7 @@ class BacktestReport:
 
     @property
     def cost_drag(self) -> float:
-        """Gross CAGR minus net CAGR: return lost to trading costs, per year."""
+        """Gross CAGR minus net CAGR: return lost to trading costs (and borrow fees), per year."""
         return metrics.cagr(self.gross.returns) - metrics.cagr(self.net.returns)
 
     @property
@@ -138,7 +138,7 @@ def render(report: BacktestReport) -> str:
     ]
     out.append(_table(rows, names))
 
-    invested = net.weights.sum(axis=1)
+    exposure = net.weights.abs().sum(axis=1)  # gross: longs and shorts both count
     rebalances = int((net.turnover > 0).sum())
     out.append("\nTrading (strategy)")
     out.append(
@@ -146,12 +146,17 @@ def render(report: BacktestReport) -> str:
     )
     out.append(
         f"  Cost drag               {_pct(report.cost_drag, 2)} per year "
-        f"(total costs {net.costs.sum():,.0f} on {net.initial_capital:,.0f} start)"
+        f"(trading costs {net.costs.sum():,.0f} on {net.initial_capital:,.0f} start)"
     )
+    borrow = float(net.borrow_costs.sum())
+    if borrow > 0:
+        out.append(
+            f"  Borrow fees on shorts   {borrow:,.0f} in total (included in the cost drag above)"
+        )
     out.append(f"  Trading days            {rebalances} ({rebalances / report.years:.0f} per year)")
     out.append(
-        f"  Time invested           {_pct(float((invested > 0).mean()), 0)} of sessions, "
-        f"average exposure {_pct(float(invested.mean()), 0)} of NAV"
+        f"  Time invested           {_pct(float((exposure > 0).mean()), 0)} of sessions, "
+        f"average exposure {_pct(float(exposure.mean()), 0)} of NAV"
     )
 
     dd = summaries["Strategy"].max_drawdown

@@ -30,3 +30,4 @@ backtest:
   end: null                 # null = latest available
   initial_capital: 100000
   extra_slippage_bps: 2.0  # post-open fill vs official open (ADR 0003); calibrate in Phase 7
+  borrow_fee: 0.005         # annual, on short value; only used if allow_short (ADR 0013)

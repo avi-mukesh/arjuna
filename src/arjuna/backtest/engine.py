@@ -17,8 +17,16 @@ fill at the open of t+1. Each session is simulated as two legs:
 3. **Intraday** (open to close of t): the *new* holdings earn r_id = close / open - 1.
 
 Between rebalances weights drift with prices; nothing is traded. Uninvested NAV is cash earning
-0%. The engine is long/flat only (cash account, PLAN.md section 1): negative targets are an error.
-Day t uses only targets and prices up to t, so the look-ahead tests apply to it as well.
+0%. Day t uses only targets and prices up to t, so the look-ahead tests apply to it as well.
+
+**Shorts** (``allow_short=True``, research only; ADR 0013). A negative weight is a short: the
+same return formulas apply with the sign flipped, so a short loses when the price rises and
+pays the dividend (r_on includes it). Sale proceeds sit in cash, earning 0% like all cash (no
+short rebate). A **borrow fee** of ``borrow_fee`` a year on the short value is charged at each
+open, ``borrow_fee / 252`` per session, before trading. Cash stays >= 0 as before (the buy
+scaling is on the net book); gross exposure sum |w| is bounded by the targets' own cap, but
+drift between rebalances can take it a little above. With ``allow_short=False`` (the default)
+negative targets are an error: a cash account can't short (PLAN.md section 1).
 """
 
 from __future__ import annotations
@@ -33,6 +41,7 @@ from arjuna.backtest.costs import CostModel
 from arjuna.config.schema import StrategyConfig
 from arjuna.data.calendar import Frequency, TradingCalendar
 from arjuna.data.panel import PricePanel
+from arjuna.signals.volatility import TRADING_DAYS
 from arjuna.strategies.registry import get_strategy
 
 
@@ -51,6 +60,8 @@ class BacktestResult:
     differ from the post-trade weights by the (tiny) cost fraction."""
     costs: pd.Series
     """Trading costs paid at each session's open, in account currency."""
+    borrow_costs: pd.Series
+    """Borrow fees on short positions, charged at each session's open, in account currency."""
     turnover: pd.Series
     """Sum of |trades| per session."""
 
@@ -62,13 +73,13 @@ def rebalance_flags(
     return np.array([calendar.is_rebalance_day(s.date(), frequency) for s in sessions], dtype=bool)
 
 
-def _check_targets(targets: pd.DataFrame, panel: PricePanel) -> None:
+def _check_targets(targets: pd.DataFrame, panel: PricePanel, allow_short: bool) -> None:
     if not (targets.index.equals(panel.sessions) and tuple(targets.columns) == panel.symbols):
         raise ValueError("targets must have the price panel's sessions and symbols")
     if targets.isna().to_numpy().any():
         raise ValueError("targets must not contain NaN; use 0 for 'hold none'")
-    if (targets.to_numpy() < 0).any():
-        raise ValueError("the backtest engine is long/flat only: targets must be >= 0")
+    if not allow_short and (targets.to_numpy() < 0).any():
+        raise ValueError("long/flat only unless allow_short is set: targets must be >= 0")
 
 
 def _fail(what: str, session: pd.Timestamp, symbols: list[str], bad: np.ndarray) -> None:
@@ -87,17 +98,19 @@ def simulate(
     band: float,
     max_gross: float,
     costs: CostModel,
+    allow_short: bool = False,
+    borrow_fee: float = 0.0,
 ) -> BacktestResult:
     """Run the day loop. ``decide[i]`` marks sessions whose close is a rebalance decision.
 
     The simulation begins in cash at the close of the last session before ``start``; a decision
     on that close trades at the open of the first session.
     """
-    _check_targets(targets, panel)
+    _check_targets(targets, panel, allow_short)
     if decide.shape != (len(panel.sessions),):
         raise ValueError("decide must have one flag per session")
-    if band < 0 or max_gross <= 0 or initial_capital <= 0:
-        raise ValueError("need band >= 0, max_gross > 0 and initial_capital > 0")
+    if band < 0 or max_gross <= 0 or initial_capital <= 0 or borrow_fee < 0:
+        raise ValueError("need band >= 0, max_gross > 0, initial_capital > 0, borrow_fee >= 0")
     if not (costs.rate.index.equals(targets.columns)):
         raise ValueError("cost model symbols must match the panel's")
 
@@ -125,6 +138,8 @@ def simulate(
     weights_out = np.empty((n_days, n_assets))
     trades_out = np.zeros((n_days, n_assets))
     costs_out = np.zeros(n_days)
+    borrow_out = np.zeros(n_days)
+    daily_fee = borrow_fee / TRADING_DAYS
 
     nav = float(initial_capital)
     held = np.zeros(n_assets)  # weights at the latest close
@@ -147,7 +162,17 @@ def simulate(
                 )
             growth = np.where(is_held, held * (1.0 + r_on), 0.0)
             nav_open = nav * growth.sum() + nav * (1.0 - held.sum())
+            _check_nav(nav_open, day, "open")
             weights = growth * nav / nav_open
+
+            # Borrow fee on shorts held overnight, paid from cash before trading.
+            short_value = float(np.clip(-weights, 0.0, None).sum()) * nav_open
+            if short_value > 0.0 and daily_fee > 0.0:
+                fee = short_value * daily_fee
+                dollars_held = weights * nav_open
+                nav_open -= fee
+                weights = dollars_held / nav_open
+                borrow_out[k] = fee
 
             # 2. Trade at the open, if yesterday's close was a rebalance decision.
             if pending is not None:
@@ -176,6 +201,7 @@ def simulate(
                 )
             growth = np.where(is_held, weights * (1.0 + r_id), 0.0)
             nav = nav_open * (growth.sum() + 1.0 - weights.sum())
+            _check_nav(nav, day, "close")
             held = growth * nav_open / nav
 
             nav_out[k] = nav
@@ -194,8 +220,18 @@ def simulate(
         weights=pd.DataFrame(weights_out, index=index, columns=symbols),
         trades=trades,
         costs=pd.Series(costs_out, index=index, name="costs"),
+        borrow_costs=pd.Series(borrow_out, index=index, name="borrow_costs"),
         turnover=trades.abs().sum(axis=1).rename("turnover"),
     )
+
+
+def _check_nav(nav: float, day: pd.Timestamp, when: str) -> None:
+    """Long-only NAV can't reach zero, but shorts can lose more than their size."""
+    if not nav > 0.0:
+        raise ValueError(
+            f"NAV fell to {nav:,.2f} at the {when} on {day.date()}: the account is wiped out "
+            "(shorts lost more than it held)"
+        )
 
 
 def _to_trade(goal: np.ndarray, held: np.ndarray, band: float) -> np.ndarray:
@@ -248,4 +284,6 @@ def run_backtest(
         band=config.rebalance.band,
         max_gross=config.constraints.max_gross_leverage,
         costs=costs,
+        allow_short=config.constraints.allow_short,
+        borrow_fee=config.backtest.borrow_fee if with_costs else 0.0,
     )

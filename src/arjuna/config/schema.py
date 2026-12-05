@@ -143,6 +143,10 @@ class BacktestConfig(StrictModel):
     """Charged on every trade on top of each asset's own costs: live orders fill a few minutes
     after the open, not at the official open the backtest uses (ADR 0003). A placeholder until
     Phase 7 measures the real gap from paper fills."""
+    borrow_fee: Annotated[float, Field(ge=0.0, lt=1.0)] = 0.005
+    """Annual fee on the value of short positions (only used with constraints.allow_short).
+    0.5% is an assumption for liquid, easy-to-borrow ETFs; hard-to-borrow ones cost far more
+    (ADR 0013)."""
 
     @model_validator(mode="after")
     def _start_before_end(self) -> Self:

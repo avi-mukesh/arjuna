@@ -57,6 +57,8 @@ Per-asset `half_spread_bps` + `slippage_bps` + `commission_per_share` (0 for Alp
 ### Benchmarks
 SPY buy-and-hold, 60/40 SPY/IEF (rebalanced monthly), and an equal-weight universe.
 
+**Shorts measured (2026-12-05, ADR 0013, docs/concepts/short-selling.md):** the engine can now model short positions with a borrow fee (research only; `allow_short` stays false). Long/short over 2008 to 2026: Sharpe 0.42 vs 0.76 long/flat, but correlation to SPY −0.25 vs 0.26 and gains in 2008, Covid and 2022. **Decided 2026-12-05: stay long/flat for now** (better standalone Sharpe, works in a cash account); revisit if the portfolio role (crisis hedge) becomes the priority.
+
 ## 2. Metrics (`backtest/metrics.py`)
 CAGR, annualised vol, Sharpe, Sortino, max drawdown and its duration, Calmar, annual turnover, cost drag, % time invested, monthly returns heatmap, rolling 1y Sharpe, and correlation to SPY. Also report crisis-period returns (2020-03, 2022) separately: trend following's selling point is "crisis alpha".
 

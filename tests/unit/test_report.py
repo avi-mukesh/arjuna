@@ -99,6 +99,22 @@ def test_report_runs_end_to_end_without_spy() -> None:
     assert "Correlation to SPY" in text  # shown as "-" without SPY
 
 
+def test_report_counts_shorts_in_exposure_and_shows_borrow_fees() -> None:
+    report = build_report(make_config(constraints={"allow_short": True}), PANEL, CAL)
+    weights = report.net.weights
+    assert (weights.to_numpy() < 0).any()
+    text = render(report)
+    assert "Borrow fees on shorts" in text
+    gross = float(weights.abs().sum(axis=1).mean())
+    net = float(weights.sum(axis=1).mean())
+    assert f"{gross * 100:.0f}%" != f"{net * 100:.0f}%"  # longs and shorts don't cancel out
+    assert f"average exposure {gross * 100:.0f}% of NAV" in text
+
+
+def test_long_only_report_has_no_borrow_fee_line() -> None:
+    assert "Borrow fees" not in render(build_report(CONFIG, PANEL, CAL))
+
+
 def test_standard_benchmarks_use_spy_and_ief_when_present() -> None:
     renamed = {"AAA": "SPY", "BBB": "IEF", "CCC": "GLD"}
     bars = {renamed[s]: b for s, b in make_panel_bars(D(2021, 1, 4), D(2023, 12, 29)).items()}

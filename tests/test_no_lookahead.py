@@ -17,7 +17,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from arjuna.backtest.engine import run_backtest
-from arjuna.config.schema import ConstraintsConfig, SizingConfig
+from arjuna.config.schema import ConstraintsConfig, SizingConfig, StrategyConfig
 from arjuna.data.panel import PricePanel, build_panel
 from arjuna.portfolio.correlation import ewma_correlation
 from arjuna.portfolio.sizing import size_positions
@@ -69,10 +69,15 @@ BACKTEST_CONFIG = make_config(
 )
 
 
-def _backtest(panel: PricePanel) -> pd.DataFrame:
+def _backtest(panel: PricePanel, config: StrategyConfig = BACKTEST_CONFIG) -> pd.DataFrame:
     """NAV, holdings and trades: a day's fill may use that day's open, never a later price."""
-    res = run_backtest(BACKTEST_CONFIG, panel, CAL)
+    res = run_backtest(config, panel, CAL)
     return pd.concat([res.nav, res.weights.add_prefix("w_"), res.trades.add_prefix("t_")], axis=1)
+
+
+BACKTEST_LONG_SHORT = BACKTEST_CONFIG.model_copy(
+    update={"constraints": BACKTEST_CONFIG.constraints.model_copy(update={"allow_short": True})}
+)
 
 
 FUNCTIONS: dict[str, Callable[[PricePanel], pd.DataFrame]] = {
@@ -86,6 +91,7 @@ FUNCTIONS: dict[str, Callable[[PricePanel], pd.DataFrame]] = {
     "weights_long_short": lambda p: _weights(p, LOOSE.model_copy(update={"allow_short": True})),
     "strategy_trend_following": lambda p: TrendFollowing().weight_history(p, STRATEGY_CONFIG),
     "backtest": _backtest,
+    "backtest_long_short": lambda p: _backtest(p, BACKTEST_LONG_SHORT),
 }
 
 
@@ -109,7 +115,11 @@ def scramble_after(panel: PricePanel, t: pd.Timestamp, seed: int) -> PricePanel:
     )
 
 
-@pytest.mark.parametrize("name", list(FUNCTIONS))
+# Checked below with the scrambled run stopped at t (a scrambled future can wipe out shorts).
+STOPPED_AT_T = ("backtest_long_short",)
+
+
+@pytest.mark.parametrize("name", [n for n in FUNCTIONS if n not in STOPPED_AT_T])
 @settings(max_examples=15, deadline=None)
 @given(pos=st.integers(min_value=5, max_value=len(PANEL.sessions) - 2), seed=st.integers(0, 10_000))
 def test_output_at_t_ignores_the_future(name: str, pos: int, seed: int) -> None:
@@ -120,6 +130,34 @@ def test_output_at_t_ignores_the_future(name: str, pos: int, seed: int) -> None:
     t = PANEL.sessions[pos]
     original = fn(PANEL).loc[:t]
     scrambled = fn(scramble_after(PANEL, t, seed)).loc[:t]
+    pd.testing.assert_frame_equal(original, scrambled)
+
+
+LONG_SHORT_START = int(
+    PANEL.sessions.searchsorted(pd.Timestamp(BACKTEST_LONG_SHORT.backtest.start))
+)
+
+
+@settings(max_examples=15, deadline=None)
+@given(
+    pos=st.integers(min_value=LONG_SHORT_START + 1, max_value=len(PANEL.sessions) - 2),
+    seed=st.integers(0, 10_000),
+)
+def test_long_short_backtest_at_t_ignores_the_future(pos: int, seed: int) -> None:
+    """The check above, with the scrambled run ending at t.
+
+    A short can lose more than the whole account. The scrambled future (prices shuffled and
+    scaled by up to 5x) often does exactly that, and the engine then stops with an error, so
+    there'd be no output to compare. Ending at t avoids it without weakening the check: the day
+    loop still has the whole scrambled panel in its arrays, so reading any row after t changes
+    the output and fails the test.
+    """
+    t = PANEL.sessions[pos]
+    original = _backtest(PANEL, BACKTEST_LONG_SHORT).loc[:t]
+    ends_at_t = BACKTEST_LONG_SHORT.model_copy(
+        update={"backtest": BACKTEST_LONG_SHORT.backtest.model_copy(update={"end": t.date()})}
+    )
+    scrambled = _backtest(scramble_after(PANEL, t, seed), ends_at_t)
     pd.testing.assert_frame_equal(original, scrambled)
 
 
