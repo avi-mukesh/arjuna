@@ -233,3 +233,103 @@ and what tells them apart?**
 separates them only if B's crash is in the sample; B can look perfect for years first. Sortino
 (downside vol) and **skew** (A positive, B negative) also tell them apart, which is why the
 deflated Sharpe ratio adjusts for skew and kurtosis.
+
+## 2026-12-05: Reading the Phase 2 results (noise, turnover, skew)
+
+**Sharpe 0.76 vs 60/40's 0.73 is noise.** The standard error of an annual Sharpe over T years is
+about √((1 + SR²/2) / T) (Lo, 2002). With SR = 0.76 and T = 18.9 that's ≈ 0.26, so a rough 95%
+range is 0.24 to 1.28. A gap of 0.03 is far inside it. What *is* structural is the drawdown
+(−11.8% vs −31.8%) and the low correlation to SPY (0.26).
+
+**Turnover 13.9× NAV a year costs 0.65% a year.** Turnover is buys plus sells per year as a
+multiple of NAV (net asset value): on $100,000 that's ≈ $1.39m traded, about 0.3 × NAV at each
+of the ≈ 47 rebalances. The average cost is 0.65% / 13.9 ≈ 4.7 bps per dollar traded (1 bp =
+0.01%). Cheap per trade, but costs eat ≈ 11% of the gross return (5.9% → 5.3% CAGR) and take
+Sharpe from 0.84 to 0.76. The cause is that weekly targets move a median 0.26 of NAV. Phase 3
+can test a wider band, a smoother signal or a slower overlay.
+
+**Skew is negative (−0.55 daily) because we're long-only.** Skew measures lopsidedness: positive
+means rare big gains (a lottery ticket), negative means rare big losses (selling insurance).
+Classic trend followers have positive skew because they go *short* in a crash and make big
+gains as it continues. Long-only, the best we can do is go to cash: the first leg of a crash
+hits before the signal flips, and once we're in cash we earn 0% while the market keeps falling.
+So the big upside tail is gone, though cash and bonds still made +8.7% in 2008. Vol targeting
+also cuts size after volatile spells, which trims the big rebound days. Monthly skew (−0.19) is
+still less negative than SPY's (−0.55).
+
+## 2026-12-05: Overfitting and parameter sweeps
+
+**Q1.** A strategy with no edge; each backtest's Sharpe is noise with standard error 0.23. (a)
+What Sharpe would the best of 20 configs show? (b) What does that mean for our 0.76?
+
+*Avi:* (a) 1.9 × 0.23 ≈ 0.44. (b) 0.76 is significant: enough evidence that Sharpe > 0.
+
+*Feedback:* (a) Right. (b) Right *for N = 1*: 0.76 / 0.23 ≈ 3.3 standard errors. But the bar
+rises with the number of configs tried: best of 200 ≈ 0.63, best of 1,000 ≈ 0.74. Fat tails and
+negative skew also widen the noise beyond 0.23. And beating 0 isn't the useful test; beating
+60/40 (0.73) is, and 0.03 is noise.
+
+**Q2.** Sweep A: 0.70 0.72 0.74 0.73 0.72 0.71. Sweep B: 0.55 0.58 0.95 0.57 0.54 0.52. Which do
+you trust, and what is B's spike?
+
+*Avi:* A, because it's robust across nearby band widths; B got lucky at 0.03. B's spike means
+we've overfitted the parameter to history.
+
+*Feedback:* Right. A plateau protects against a fragile parameter, but a whole plateau can still
+be lucky; only out-of-sample tests and the deflated Sharpe ratio address that.
+
+**First real sweep (band × vol half-life, 25 points):** a broad plateau, 0.67 to 0.79. The band
+only cuts turnover from 15× to 9× NAV, so most trades are bigger than any band we'd use: the
+targets themselves jump. Suspect the `sign` signal's 0.25 steps; test `signal_type` next.
+
+**`sign` vs `scaled` (2 points, ledger N now 26):** `scaled` cuts turnover from 13.9× to 9.9×
+and cost drag from 0.65% to 0.46%, but its gross Sharpe falls from 0.84 to 0.73, so net Sharpe
+falls from 0.76 to 0.67. The signal steps explain part of the turnover; the overlay and weekly
+rebalancing explain the rest. Keep `sign`: cutting turnover here costs more than it saves.
+
+## 2026-12-05: Walk-forward
+
+**Q1.** Each year we pick the best (band, half-life) using only earlier years. (a) Why is the
+stitched OOS Sharpe usually below the chosen configs' IS Sharpe? (b) Our sweep was a plateau:
+predict OOS/IS.
+
+*Avi:* (a) The parameters were chosen to fit the in-sample data. (b) Near 1, because the flat
+plateau suggests the signal is robust.
+
+*Feedback:* (a) Right: the winner's IS Sharpe includes the luck that made it win, and luck
+doesn't repeat (the winner's curse). (b) Right, with a caveat: the ratio also falls if the
+strategy simply does worse later, so compare with the un-tuned base config too.
+
+**Q2.** Anchored vs rolling 5-year window. (a) Which reacts faster? (b) Standard error of a
+5-year Sharpe?
+
+*Avi:* (a) Rolling, since only recent years count. (b) 0.23 × √(19/5) ≈ 0.46.
+
+*Feedback:* Both right. So a 5-year window can't tell 0.76 from 0.79 (a 15th of a standard
+error).
+
+**Result (2013 to 2026 OOS):** anchored 0.79, rolling 0.80, never-tuned base 0.78; OOS/IS 0.98
+and 1.00. Your prediction held. Rolling switched 5 times with IS Sharpes from 0.39 to 1.09,
+the ±0.46 noise in action. Tuning adds nothing measurable: the defaults are fine.
+
+## 2026-12-05: Deflated Sharpe ratio
+
+**Q1.** Positive Sharpe, skew −0.55, kurtosis above 3. (a) Bigger or smaller PSR denominator?
+(b) More or less sure? (c) Why do rare big losses make a Sharpe less trustworthy?
+
+*Avi:* (a) Both make it bigger. (b) Less sure. (c) Not sure.
+
+*Feedback:* (a), (b) right. (c) A sample may not yet contain its fair share of rare big losses:
+strategy B (+1% a month, 1% monthly chance of −30%) has a 55% chance of a crash-free 5-year
+backtest. With fat tails, one event in or out changes everything, so the estimate is noisier.
+
+**Q2.** Our 28 trials are near-copies. (a) Does N = 28 over- or under-state the searching?
+
+*Avi:* Overstates it: the real number of independent tries is nearer a handful.
+
+*Feedback:* Right. The formula notices near-copies through s, the spread of Sharpe across trials
+(0.037 for ours): searching can only add about 2 × 0.037 ≈ 0.07 to the best result. The separate
+question "is one backtest's 0.76 just noise?" is handled by √(T − 1) in the PSR.
+
+**Result:** SR\* = 0.08, DSR = 99.8%. The edge over zero is very likely real, but against 60/40's
+0.73 the PSR is only 55%: the case for the strategy is diversification, not a higher Sharpe.

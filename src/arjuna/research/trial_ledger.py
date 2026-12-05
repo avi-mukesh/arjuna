@@ -14,6 +14,10 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
+
+from arjuna.backtest.metrics import summarize
+
 DEFAULT_LEDGER = Path("data/trial_ledger.jsonl")
 _FLOAT_FIELDS = ("sharpe", "skew", "excess_kurtosis")
 
@@ -67,3 +71,25 @@ def _from_record(record: dict[str, Any]) -> Trial:
 def distinct_configs(path: Path) -> int:
     """N for the deflated Sharpe ratio: rerunning the same config is not a new trial."""
     return len({t.config_hash for t in read_trials(path)})
+
+
+def record_run(
+    path: Path, *, kind: str, run_id: str, config_name: str, config_hash: str, returns: pd.Series
+) -> Trial:
+    """Summarise a run's daily net returns and append it to the ledger."""
+    s = summarize(returns)
+    trial = Trial(
+        timestamp=Trial.now(),
+        run_id=run_id,
+        kind=kind,
+        config_name=config_name,
+        config_hash=config_hash,
+        start=str(returns.index[0].date()),
+        end=str(returns.index[-1].date()),
+        n_obs=s.n_obs,
+        sharpe=s.sharpe,
+        skew=s.skew,
+        excess_kurtosis=s.excess_kurtosis,
+    )
+    append_trial(path, trial)
+    return trial

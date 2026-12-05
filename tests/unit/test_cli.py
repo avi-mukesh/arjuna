@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -98,7 +99,15 @@ def test_backtest_prints_report_and_records_the_trial(tmp_path: Path) -> None:
     args = ["backtest", str(strategy), "--cache-dir", str(cache), "--ledger", str(ledger)]
     result = runner.invoke(app, args)
     assert result.exit_code == 0, result.output
-    for text in ("Sharpe", "SPY", "60/40", "Equal wt", "Cost drag", "Monthly returns"):
+    for text in (
+        "Sharpe",
+        "SPY",
+        "60/40",
+        "Equal wt",
+        "Cost drag",
+        "Monthly returns",
+        "Deflated Sharpe ratio",
+    ):
         assert text in result.output
     assert "distinct configs tried so far: 1" in result.output
     rerun = runner.invoke(app, args)
@@ -141,3 +150,121 @@ def test_backtest_unknown_strategy_fails_cleanly(tmp_path: Path) -> None:
     assert "ERROR" in result.output
     assert "trend_follow" in result.output
     assert not ledger.exists()
+
+
+def test_sweep_prints_a_heatmap_and_records_every_point(tmp_path: Path) -> None:
+    strategy, cache = _synthetic_setup(tmp_path)
+    ledger = tmp_path / "ledger.jsonl"
+    result = runner.invoke(
+        app,
+        [
+            "sweep",
+            str(strategy),
+            "--param",
+            "rebalance.band=[0.01, 0.03]",
+            "--param",
+            "sizing.target_vol=[0.08, 0.10, 0.12]",
+            "--cache-dir",
+            str(cache),
+            "--ledger",
+            str(ledger),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Neighbourhood Sharpe" in result.output
+    lines = ledger.read_text().splitlines()
+    assert len(lines) == 6
+    assert all('"kind": "sweep"' in line for line in lines)
+    assert "distinct configs tried so far: 6" in result.output
+
+
+def test_sweep_with_an_invalid_value_records_nothing(tmp_path: Path) -> None:
+    strategy, cache = _synthetic_setup(tmp_path)
+    ledger = tmp_path / "ledger.jsonl"
+    result = runner.invoke(
+        app,
+        [
+            "sweep",
+            str(strategy),
+            "--param",
+            "sizing.target_vol=[0.1, 2.0]",
+            "--cache-dir",
+            str(cache),
+            "--ledger",
+            str(ledger),
+        ],
+    )
+    assert result.exit_code == 1
+    assert "not a valid config" in result.output
+    assert not ledger.exists()
+
+
+def test_walkforward_prints_the_oos_report_and_records_the_runs(tmp_path: Path) -> None:
+    strategy, cache = _synthetic_setup(tmp_path)
+    ledger = tmp_path / "ledger.jsonl"
+    result = runner.invoke(
+        app,
+        [
+            "walkforward",
+            str(strategy),
+            "--param",
+            "rebalance.band=[0.01, 0.03]",
+            "--train-years",
+            "1",
+            "--cache-dir",
+            str(cache),
+            "--ledger",
+            str(ledger),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "OOS / IS Sharpe" in result.output
+    kinds = [line.split('"kind": "')[1].split('"')[0] for line in ledger.read_text().splitlines()]
+    assert kinds == ["sweep", "sweep", "backtest", "walkforward"]
+
+
+def test_walkforward_rejects_an_unknown_window(tmp_path: Path) -> None:
+    strategy, cache = _synthetic_setup(tmp_path)
+    ledger = tmp_path / "ledger.jsonl"
+    result = runner.invoke(
+        app,
+        [
+            "walkforward",
+            str(strategy),
+            "--param",
+            "rebalance.band=[0.01, 0.03]",
+            "--window",
+            "expanding",
+            "--cache-dir",
+            str(cache),
+            "--ledger",
+            str(ledger),
+        ],
+    )
+    assert result.exit_code == 1
+    assert "anchored or rolling" in result.output
+    assert not ledger.exists()
+
+
+def test_backtest_that_never_invests_still_prints_its_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A strategy that stays in cash has no Sharpe, so no DSR, but the report still prints."""
+    import arjuna.cli as cli_module
+
+    strategy, cache = _synthetic_setup(tmp_path)
+    real = cli_module.build_report
+
+    def cash_only(*args: Any, **kwargs: Any) -> Any:
+        report = real(*args, **kwargs)
+        report.net.returns.loc[:] = 0.0  # as if it never left cash
+        return report
+
+    monkeypatch.setattr(cli_module, "build_report", cash_only)
+    ledger = tmp_path / "ledger.jsonl"
+    result = runner.invoke(
+        app, ["backtest", str(strategy), "--cache-dir", str(cache), "--ledger", str(ledger)]
+    )
+    assert result.exit_code == 0, result.output
+    assert "Deflated Sharpe ratio: n/a" in result.output
+    assert "Monthly returns" in result.output

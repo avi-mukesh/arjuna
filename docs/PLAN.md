@@ -63,10 +63,10 @@ CAGR, annualised vol, Sharpe, Sortino, max drawdown and its duration, Calmar, an
 Implemented 2026-12-05 (ADR 0009): risk-free rate 0 (cash earns 0%), benchmarks run through the same engine and costs, and every `arjuna backtest` run is appended to the trial ledger (`data/trial_ledger.jsonl`), brought forward from Phase 3.
 
 ## 3. Robustness toolkit (`research/`)
-- **Parameter sweep:** a grid over any config path(s) → heatmap of Sharpe. Look for a **plateau, not a peak**.
-- **Walk-forward:** rolling or anchored train/test windows. Choose parameters in-sample, apply them out-of-sample, and stitch the OOS returns together. Report the OOS/IS Sharpe ratio.
+- **Parameter sweep:** a grid over any config path(s) → heatmap of Sharpe. Look for a **plateau, not a peak**. Implemented 2026-12-05 (ADR 0010): `--param PATH=YAML_LIST`, one or two parameters, every point in the ledger, plus a *neighbourhood Sharpe* heatmap (mean of each cell and its neighbours) to tell a plateau from a peak.
+- **Walk-forward:** rolling or anchored train/test windows. Choose parameters in-sample, apply them out-of-sample, and stitch the OOS returns together. Report the OOS/IS Sharpe ratio. Implemented 2026-12-05 (ADR 0011): calendar-year test windows, best net Sharpe chosen on the training years, compared with the un-tuned base config over the same years.
 - **Trial ledger:** an append-only record of every run (config hash, dates, Sharpe, skew, kurtosis, number of observations).
-- **Deflated Sharpe Ratio** (Bailey & López de Prado, 2014). Uses N from the ledger plus the skew and kurtosis of returns, and gives the probability that the true Sharpe is > 0 after accounting for selection across trials.
+- **Deflated Sharpe Ratio** (Bailey & López de Prado, 2014). Uses N from the ledger plus the skew and kurtosis of returns, and gives the probability that the true Sharpe is > 0 after accounting for selection across trials. Implemented 2026-12-05 (ADR 0012): N = distinct config hashes, the luck bar uses the spread of Sharpe across those trials, and `arjuna backtest` prints it.
 - Optional later: Probability of Backtest Overfitting (CSCV), and a block bootstrap of returns for Sharpe confidence intervals.
 
 ## 4. Live/paper runner (`live/runner.py`)
@@ -111,7 +111,7 @@ Pages:
 | 0 | Scaffold: uv, ruff, mypy, pytest, CI, config schema + loader | `uv run pytest` passes in CI |
 | 1 | Data layer: Tiingo daily bars (raw + dividends/splits, ADR 0004), Parquet cache, trading calendar | Cached history for the universe; calendar tests pass |
 | 2 | Signals, vol, sizing, strategy, backtest engine, costs, metrics, CLI | `arjuna backtest` prints a report; no-lookahead test passes |
-| 3 | Research: sweep, walk-forward, trial ledger, DSR | Sweep heatmap and walk-forward OOS report produced |
+| 3 | Research: sweep, walk-forward, trial ledger, DSR | Sweep heatmap and walk-forward OOS report produced (done 2026-12-05) |
 | 4 | Broker interface, SimBroker, Alpaca paper adapter, order planner, risk checks, local runner | `arjuna run --env paper --dry-run` prints sensible orders |
 | 5 | AWS: CDK stacks, scheduled runner, storage, secrets, alarms | Runner trades paper on schedule; an alert arrives on failure |
 | 6 | API + frontend | Dashboard live behind Cognito |
