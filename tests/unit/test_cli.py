@@ -65,3 +65,79 @@ def test_data_update_without_key_fails_cleanly(
     )
     assert result.exit_code == 1
     assert "TIINGO_API_KEY" in result.output
+
+
+# ------------------------------------------------------------------ backtest
+
+
+def _synthetic_setup(tmp_path: Path, drop: str | None = None) -> tuple[Path, Path]:
+    """A copy of configs/ starting in 2020, and a cache of random-walk bars for its universe."""
+    import datetime as dt
+    import shutil
+
+    from arjuna.data.cache import BarCache
+    from tests.conftest import CONFIGS
+    from tests.unit.bars_helpers import CAL, make_bars
+
+    configs = tmp_path / "configs"
+    shutil.copytree(CONFIGS, configs)
+    strategy = configs / "strategies" / "trend_multi_asset.yaml"
+    strategy.write_text(strategy.read_text().replace("start: 2008-01-01", "start: 2020-06-01"))
+    cache = BarCache(tmp_path / "cache", "tiingo", CAL)
+    for seed, symbol in enumerate(load_strategy(strategy).universe.symbols):
+        bars = make_bars(dt.date(2019, 1, 2), dt.date(2021, 12, 31), seed=seed, calendar=CAL)
+        if symbol == drop:
+            bars = bars.drop(index=bars.index[300])
+        cache._write(symbol, bars, requested_start=dt.date(2019, 1, 2))
+    return strategy, tmp_path / "cache"
+
+
+def test_backtest_prints_report_and_records_the_trial(tmp_path: Path) -> None:
+    strategy, cache = _synthetic_setup(tmp_path)
+    ledger = tmp_path / "ledger.jsonl"
+    args = ["backtest", str(strategy), "--cache-dir", str(cache), "--ledger", str(ledger)]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    for text in ("Sharpe", "SPY", "60/40", "Equal wt", "Cost drag", "Monthly returns"):
+        assert text in result.output
+    assert "distinct configs tried so far: 1" in result.output
+    rerun = runner.invoke(app, args)
+    assert "distinct configs tried so far: 1" in rerun.output  # same config, same trial
+    assert len(ledger.read_text().splitlines()) == 2
+
+
+def test_backtest_halts_on_a_data_gap(tmp_path: Path) -> None:
+    strategy, cache = _synthetic_setup(tmp_path, drop="TLT")
+    ledger = tmp_path / "ledger.jsonl"
+    result = runner.invoke(
+        app, ["backtest", str(strategy), "--cache-dir", str(cache), "--ledger", str(ledger)]
+    )
+    assert result.exit_code == 1
+    assert "TLT: 1 missing" in result.output
+    assert not ledger.exists()  # nothing ran, so nothing is recorded
+
+
+def test_backtest_end_after_the_latest_bar_uses_the_data_available(tmp_path: Path) -> None:
+    strategy, cache = _synthetic_setup(tmp_path)
+    text = strategy.read_text().replace("end: null", "end: 2030-01-01")
+    strategy.write_text(text)
+    ledger = tmp_path / "ledger.jsonl"
+    result = runner.invoke(
+        app, ["backtest", str(strategy), "--cache-dir", str(cache), "--ledger", str(ledger)]
+    )
+    assert result.exit_code == 0, result.output
+    assert "2021-12-31" in result.output  # the last cached bar
+
+
+def test_backtest_unknown_strategy_fails_cleanly(tmp_path: Path) -> None:
+    strategy, cache = _synthetic_setup(tmp_path)
+    text = strategy.read_text()
+    strategy.write_text(text.replace("strategy: trend_following", "strategy: trend_follow"))
+    ledger = tmp_path / "ledger.jsonl"
+    result = runner.invoke(
+        app, ["backtest", str(strategy), "--cache-dir", str(cache), "--ledger", str(ledger)]
+    )
+    assert result.exit_code == 1
+    assert "ERROR" in result.output
+    assert "trend_follow" in result.output
+    assert not ledger.exists()

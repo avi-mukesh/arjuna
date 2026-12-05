@@ -60,6 +60,8 @@ SPY buy-and-hold, 60/40 SPY/IEF (rebalanced monthly), and an equal-weight univer
 ## 2. Metrics (`backtest/metrics.py`)
 CAGR, annualised vol, Sharpe, Sortino, max drawdown and its duration, Calmar, annual turnover, cost drag, % time invested, monthly returns heatmap, rolling 1y Sharpe, and correlation to SPY. Also report crisis-period returns (2020-03, 2022) separately: trend following's selling point is "crisis alpha".
 
+Implemented 2026-12-05 (ADR 0009): risk-free rate 0 (cash earns 0%), benchmarks run through the same engine and costs, and every `arjuna backtest` run is appended to the trial ledger (`data/trial_ledger.jsonl`), brought forward from Phase 3.
+
 ## 3. Robustness toolkit (`research/`)
 - **Parameter sweep:** a grid over any config path(s) → heatmap of Sharpe. Look for a **plateau, not a peak**.
 - **Walk-forward:** rolling or anchored train/test windows. Choose parameters in-sample, apply them out-of-sample, and stitch the OOS returns together. Report the OOS/IS Sharpe ratio.

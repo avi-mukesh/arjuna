@@ -1,6 +1,6 @@
 """Arjuna command-line interface.
 
-So far: ``validate``, ``version`` and ``data update|status``. ``backtest``, ``sweep``,
+So far: ``validate``, ``version``, ``data update|status`` and ``backtest``. ``sweep``,
 ``walkforward``, ``run`` and ``status`` arrive in later phases (see docs/PLAN.md).
 """
 
@@ -10,16 +10,22 @@ import datetime as dt
 from pathlib import Path
 from typing import Annotated
 
+import structlog
 import typer
 from pydantic import ValidationError
 
 from arjuna import __version__
+from arjuna.backtest.metrics import summarize
+from arjuna.backtest.report import build_report, render
 from arjuna.config import ConfigError, StrategyConfig, config_hash, load_strategy
 from arjuna.data.cache import BarCache
 from arjuna.data.calendar import TradingCalendar
+from arjuna.data.panel import build_panel
 from arjuna.data.provider import DataError
 from arjuna.data.tiingo import TiingoProvider
 from arjuna.logs import configure_logging
+from arjuna.research.trial_ledger import DEFAULT_LEDGER, Trial, append_trial, distinct_configs
+from arjuna.strategies.registry import get_strategy
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help="Arjuna trading system.")
 data_app = typer.Typer(no_args_is_help=True, help="Download and inspect cached market data.")
@@ -133,6 +139,64 @@ def data_status(
     if empty:
         typer.echo(f"no usable data for: {', '.join(empty)}", err=True)
         raise typer.Exit(code=1)
+
+
+@app.command()
+def backtest(
+    config: ConfigArg,
+    cache_dir: CacheDirOpt = DEFAULT_CACHE_DIR,
+    source: Annotated[str, typer.Option(help="Cache source sub-directory.")] = "tiingo",
+    ledger: Annotated[Path, typer.Option(help="Trial ledger (JSON lines).")] = DEFAULT_LEDGER,
+) -> None:
+    """Backtest a strategy on cached data, print the report, and record it in the trial ledger.
+
+    Uses all cached history (for indicator warm-up) up to ``backtest.end`` or the latest bar.
+    A gap in any symbol's data stops the run (ADR 0005).
+    """
+    run_id = configure_logging()
+    log = structlog.get_logger("arjuna.backtest")
+    cfg = _load_or_exit(config)
+    calendar = TradingCalendar()
+    cache = BarCache(cache_dir, source, calendar)
+    try:
+        bars = {s: cache.load(s) for s in cfg.universe.symbols}
+        empty = [s for s, b in bars.items() if b.empty]
+        if empty:
+            raise DataError(f"no cached bars for {empty}; run `arjuna data update`")
+        first = min(b.index[0] for b in bars.values()).date()
+        latest = max(b.index[-1] for b in bars.values()).date()
+        last = min(cfg.backtest.end, latest) if cfg.backtest.end else latest
+        get_strategy(cfg.strategy)  # fail fast on an unknown name
+        panel = build_panel(bars, calendar, first, last)
+        report = build_report(cfg, panel, calendar)
+    except (DataError, ValueError, KeyError) as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    net = report.net.returns
+    s = summarize(net)
+    append_trial(
+        ledger,
+        Trial(
+            timestamp=Trial.now(),
+            run_id=run_id,
+            kind="backtest",
+            config_name=cfg.name,
+            config_hash=report.config_hash,
+            start=str(net.index[0].date()),
+            end=str(net.index[-1].date()),
+            n_obs=s.n_obs,
+            sharpe=s.sharpe,
+            skew=s.skew,
+            excess_kurtosis=s.excess_kurtosis,
+        ),
+    )
+    log.info("backtest_done", config_hash=report.config_hash, sharpe=round(s.sharpe, 3))
+    typer.echo(render(report))
+    typer.echo(
+        f"\nRecorded in {ledger} (run {run_id}); distinct configs tried so far: "
+        f"{distinct_configs(ledger)}"
+    )
 
 
 if __name__ == "__main__":

@@ -205,3 +205,31 @@ up to 0.02 of NAV per asset stranded indefinitely.
 
 **Decision:** the engine trades an asset when |target − holding| > band, *or* when the target
 is 0 and the holding isn't (full exit).
+
+## 2026-12-05: Performance metrics (Sharpe, drawdown, Sortino)
+
+**Q1. Strategy 5.3% return / 7.1% vol, SPY 10.6% / 19.7%. (a) Better return per unit risk?
+(b) Run the strategy at 2× (borrowing at 0%): return, vol, Sharpe? (c) Why √252 for Sharpe but
+252 for returns?**
+
+*Avi:* (a) 0.75 vs 0.54: the strategy. (b) Return doubles, vol stays the same, Sharpe doubles.
+(c) Variances add, standard deviations don't.
+
+*Feedback:* (a) and (c) right: over a year means add (×252) and, for independent days,
+variances add (×252), so the std scales by √252 and Sharpe = √252·μ/σ. (b) Vol doubles too:
+every daily move is twice as big. 2× gives ~10.6% return at 14.2% vol, so Sharpe is
+**unchanged**. That's why Sharpe is the fair comparison: leverage can't improve it. The 2× strategy
+roughly matches SPY's return with three-quarters of its risk (ignoring borrowing costs and the
+extra compounding drag at higher vol).
+
+**Q2. (a) Max drawdown of 100 → 120 → 90 → 110 → 80 → 130, and time to recover? (b) Same mean and
+std: A loses small and often, wins big rarely; B wins small and often, loses big rarely. Which,
+and what tells them apart?**
+
+*Avi:* (a) 30, three steps. (b) A; max drawdown, since B has big drawdowns.
+
+*Feedback:* (a) The 110 never regains the 120 peak, so the drawdown runs from 120 to 80:
+**−33.3%**, and NAV is underwater from step 1 to step 5 (4 steps). (b) Right, A. Max drawdown
+separates them only if B's crash is in the sample; B can look perfect for years first. Sortino
+(downside vol) and **skew** (A positive, B negative) also tell them apart, which is why the
+deflated Sharpe ratio adjusts for skew and kurtosis.
