@@ -78,8 +78,8 @@ Steps on each scheduled run:
 3. Pull fresh daily bars, then compute target weights with the *same* strategy function. If the price panel has a gap (`PanelGapError`), halt and alert without trading (ADR 0005).
 4. **Reconcile** broker positions against the last stored expected positions. If they differ beyond tolerance, halt and alert.
 5. Plan orders (band, rounding, min notional), then run pre-trade risk checks:
-   - max order notional
-   - max daily turnover
+   - max order notional: an order above it halts the whole rebalance and alerts (ADR 0014)
+   - max daily turnover: if a rebalance would trade more, every order is scaled down by one factor to fit, and the backtest applies the same rule (ADR 0014)
    - max gross leverage
    - allowed-symbols whitelist
 6. Submit orders, or skip this step if `--dry-run`. This is a separate **submit** job a few minutes after the next open: re-check the kill switch, reconcile, recompute notionals from current NAV, re-run the pre-trade checks, then send fractional notional market orders (`time_in_force=day`). Symbols must be `fractionable` on Alpaca (ADR 0003).

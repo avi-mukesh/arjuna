@@ -41,6 +41,7 @@ from arjuna.backtest.costs import CostModel
 from arjuna.config.schema import StrategyConfig
 from arjuna.data.calendar import Frequency, TradingCalendar
 from arjuna.data.panel import PricePanel
+from arjuna.portfolio.rebalance import band_mask, fit_buys
 from arjuna.signals.volatility import TRADING_DAYS
 from arjuna.strategies.registry import get_strategy
 
@@ -145,7 +146,7 @@ def simulate(
     held = np.zeros(n_assets)  # weights at the latest close
     pending: tuple[np.ndarray, np.ndarray] | None = None
     if decide[first - 1]:
-        pending = (target[first - 1], _to_trade(target[first - 1], held, band))
+        pending = (target[first - 1], band_mask(target[first - 1], held, band))
 
     with np.errstate(invalid="ignore", divide="ignore"):
         for k, i in enumerate(range(first, last + 1)):
@@ -183,7 +184,7 @@ def simulate(
                 if not price_ok[trading].all():
                     _fail("no open price to trade", day, symbols, trading & ~price_ok)
                 rate = np.where(trading, costs.rates_at(open_[i]), 0.0)
-                delta = _fit_buys(delta, weights, rate, max_gross)
+                delta = fit_buys(delta, weights, rate, max_gross)
                 cost = float((rate * np.abs(delta)).sum() * nav_open)
                 dollars = (weights + delta) * nav_open
                 nav_open -= cost
@@ -207,7 +208,7 @@ def simulate(
             nav_out[k] = nav
             weights_out[k] = held
             if decide[i] and i < last:
-                pending = (target[i], _to_trade(target[i], held, band))
+                pending = (target[i], band_mask(target[i], held, band))
 
     index = sessions[first : last + 1]
     nav_series = pd.Series(nav_out, index=index, name="nav")
@@ -232,31 +233,6 @@ def _check_nav(nav: float, day: pd.Timestamp, when: str) -> None:
             f"NAV fell to {nav:,.2f} at the {when} on {day.date()}: the account is wiped out "
             "(shorts lost more than it held)"
         )
-
-
-def _to_trade(goal: np.ndarray, held: np.ndarray, band: float) -> np.ndarray:
-    """Which assets the band lets trade, judged at the decision close."""
-    mask: np.ndarray = (np.abs(goal - held) > band) | ((goal == 0.0) & (held != 0.0))
-    return mask
-
-
-def _fit_buys(
-    delta: np.ndarray, weights: np.ndarray, rate: np.ndarray, max_gross: float
-) -> np.ndarray:
-    """Scale all buys by one factor f in [0, 1] so invested <= max_gross x (NAV after costs).
-
-    With H = current invested, S/B = sells/buys and Cs/Cb their costs (all per unit NAV):
-        H - S + f*B <= max_gross * (1 - Cs - f*Cb)
-    """
-    buys = np.clip(delta, 0.0, None)
-    sells = np.clip(-delta, 0.0, None)
-    b = buys.sum()
-    if b == 0.0:
-        return delta
-    s, cs, cb = sells.sum(), (rate * sells).sum(), (rate * buys).sum()
-    f = (max_gross * (1.0 - cs) - weights.sum() + s) / (b + max_gross * cb)
-    f = min(max(f, 0.0), 1.0)
-    return np.where(delta > 0, delta * f, delta)
 
 
 def run_backtest(

@@ -351,3 +351,42 @@ and the total-return formula gets this automatically (+0.3% × −0.2). The fee 
 against assets that drift up) but made money in 2008 (+18.1% total vs +8.7%), Covid and 2022,
 turned monthly skew positive and correlation to SPY negative (−0.25). Better insurance, worse
 standalone strategy. Decision: keep long/flat for now.
+
+## 2026-12-05: Order planning (the band's edge, full exits)
+
+NAV $100,000, band 0.02 for both questions.
+
+**Q1.** You hold $18,000 of SPY and its new target weight is 0.20. Trade?
+
+*Avi:* No, because the gap is exactly 0.02.
+
+*Feedback:* Right on paper: the rule trades only when |target − held| is *more than* the band,
+and 0.20 − 0.18 = 0.02 is not. In code it's different: in floating point `0.20 - 0.18` is
+`0.020000000000000018`, which *is* more than 0.02, so the engine would trade (buy $2,000, all
+the way to the target, not just to the band's edge). An exact tie is decided by rounding noise.
+That doesn't matter for money, since live weights come from prices and are almost never
+exactly on the edge. What matters is that the backtest and the live order planner use the
+very same rule, so they agree even on edge cases.
+
+**Q2.** You hold $1,500 of TLT (0.015 of NAV) and its new target is 0. (a) The band alone says
+don't trade. What does the full-exit rule say? (b) Should the order be "sell $1,500" or "sell
+every share I own"?
+
+*Avi:* (a) Trade, and exit fully. (b) Every share: if the price rises between the decision and
+the fill, selling $1,500 leaves some TLT behind.
+
+*Feedback:* Both right. The other direction matters too. Say you hold 15 shares at $100:
+- If TLT rises to $102 by the fill, "sell $1,500" sells 14.71 shares and leaves 0.29 ($30).
+- If it falls to $98, "sell $1,500" is 15.31 shares, more than you own. A cash account rejects
+  it, and a margin account could open a tiny short.
+
+"Sell all 15 shares" is right at any price. So orders are normally dollar amounts (ADR 0003),
+but a full exit is a share quantity.
+
+**Decision (risk limits):** 16% of weekly rebalances trade more than the 0.5 of NAV daily
+turnover limit. Avi chose to scale every order down by one factor to fit, with the backtest
+applying the same rule (option B, ADR 0014), rather than halting those weeks (A) or raising the
+limit (C).
+After that scaling, 6 of 890 rebalances still have one order above the $25,000 order-size limit
+(largest 0.26 of NAV). Avi chose to **halt** those weeks rather than scale them too, so the
+order-size check stays a hard tripwire for errors.
