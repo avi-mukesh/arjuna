@@ -97,7 +97,7 @@ arjuna/
 
 ## Tech stack
 
-- **Python 3.12**, managed with `uv`. Libraries: `pandas`, `numpy`, `pydantic` v2, `pyyaml`, `alpaca-py` (broker), `httpx` (Tiingo data, ADR 0004), `pyarrow`, `exchange_calendars`, `fastapi`, `mangum`, `boto3`, `typer`, `structlog`.
+- **Python 3.12**, managed with `uv`. Libraries: `pandas`, `numpy`, `pydantic` v2, `pyyaml`, `httpx` (Tiingo data, ADR 0004; Alpaca broker, ADR 0018), `pyarrow`, `exchange_calendars`, `fastapi`, `mangum`, `boto3`, `typer`, `structlog`.
 - Dev tooling: `pytest`, `hypothesis` (property tests), `ruff`, `mypy --strict` on `src/`.
 - **Frontend:** Vite + React + TS, TradingView `lightweight-charts` for equity curves. Keep it light: no state-management library and no component framework beyond something minimal.
 - **Infra:** AWS CDK in Python. **Cost target is under $5/month:** no NAT gateways, no RDS, no always-on containers.
@@ -107,7 +107,7 @@ arjuna/
 ```bash
 uv sync                                   # install deps from lockfile
 uv run pytest                             # run tests (paper-marked tests skipped)
-uv run pytest -m paper                    # run Alpaca paper integration tests
+uv run --env-file .env pytest -m paper   # run Alpaca paper integration tests (read-only)
 uv run --env-file .env pytest -m network  # run real Tiingo data tests
 uv run --env-file .env arjuna data update configs/strategies/trend_multi_asset.yaml
 uv run arjuna data status configs/strategies/trend_multi_asset.yaml
@@ -116,7 +116,7 @@ uv run mypy src
 uv run arjuna backtest configs/strategies/trend_multi_asset.yaml
 uv run arjuna sweep configs/strategies/trend_multi_asset.yaml --param 'rebalance.band=[0.01, 0.02, 0.03]' --param 'vol.halflife=[20, 60, 120]'
 uv run arjuna walkforward configs/strategies/trend_multi_asset.yaml --param 'rebalance.band=[0.01, 0.02, 0.03]' --window anchored --train-years 5
-uv run arjuna run --env paper --dry-run   # plan orders, print them, submit nothing
+uv run --env-file .env arjuna run --env paper --dry-run   # plan orders from the paper account, print them, submit nothing
 uv run arjuna run --env paper --dry-run --sim --as-of 2026-11-20   # same, all-cash simulated account
 uv run arjuna kill-switch status          # engage | disengage --reason "..."
 uv run arjuna positions show --env paper  # accept --env paper --reason "..." after a halt

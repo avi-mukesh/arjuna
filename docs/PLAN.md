@@ -99,6 +99,13 @@ Steps on each scheduled run:
 - **Phase 5:** run the plan job early on the morning of t+1, once bar t is in the cache and
   final.
 
+*Built in Phase 4 slice 4 (ADR 0018):*
+- `execution/alpaca.py`: the Alpaca paper broker over plain `httpx`, with timeouts. A refusal
+  whose id Alpaca already has counts as already sent.
+- Before sending, every symbol must be active, tradable and fractionable at Alpaca.
+- Sells go first, and the buys wait (up to 2 minutes) until the sells have filled.
+- Paper only: the live broker is refused until Phase 8.
+
 ### Tracking error (key paper-trading output)
 A daily job compares paper fills against the prices the backtest assumed, giving the **implementation shortfall** in bps.
 
@@ -127,7 +134,7 @@ Pages:
 | 1 | Data layer: Tiingo daily bars (raw + dividends/splits, ADR 0004), Parquet cache, trading calendar | Cached history for the universe; calendar tests pass |
 | 2 | Signals, vol, sizing, strategy, backtest engine, costs, metrics, CLI | `arjuna backtest` prints a report; no-lookahead test passes |
 | 3 | Research: sweep, walk-forward, trial ledger, DSR | Sweep heatmap and walk-forward OOS report produced (done 2026-12-05) |
-| 4 | Broker interface, SimBroker, Alpaca paper adapter, order planner, risk checks, local runner | `arjuna run --env paper --dry-run` prints sensible orders |
+| 4 | Broker interface, SimBroker, Alpaca paper adapter, order planner, risk checks, local runner | `arjuna run --env paper --dry-run` prints sensible orders (done 2026-12-07) |
 | 5 | AWS: CDK stacks, scheduled runner, storage, secrets, alarms | Runner trades paper on schedule; an alert arrives on failure |
 | 6 | API + frontend | Dashboard live behind Cognito |
 | 7 | **Paper period ≥ 3 months** + tracking-error report | Shortfall understood; paper results consistent with backtest |

@@ -63,9 +63,10 @@ Order ids are `{env}-{trade date}-{symbol}` (ADR 0016), so a retry builds the sa
   cap left over is applied to every remaining trade, including the leftovers of orders already
   sent, which then come back as duplicates. So a retry slightly under-trades rather than
   over-trades. If no cap is left, it halts.
-- **A refused order's id:** at a real broker a refused order still uses up its id, so a retry
-  counts it as already sent. The fills then show it never traded, and reconciliation stays
-  consistent. That symbol waits for the next rebalance.
+- **A refused order's id:** an order the broker accepted and then refused keeps its id, so a
+  retry counts it as already sent. The fills then show it never traded, and reconciliation
+  stays consistent. That symbol waits for the next rebalance. (At Alpaca a retry halts on such
+  an order instead, and one refused on the spot can be sent again: ADR 0018.)
 
 ### Records (`storage/`)
 - `RunStore` protocol: plans, order batches, expected positions.

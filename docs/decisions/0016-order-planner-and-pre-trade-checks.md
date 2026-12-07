@@ -44,4 +44,5 @@ after the open, as dollar amounts (ADR 0003), and the pre-trade limits decided i
 - Since slice 2b the backtest applies the same turnover scaling and order-size rule
   (ADR 0014), so heavy weeks match between backtest and planner.
 - If prices move against us between sizing and filling, a fully invested rebalance can end with
-  a buy rejected for cash. Slice 4 (Alpaca) decides whether to keep a small cash buffer.
+  a buy rejected for cash. Slice 4 kept no buffer and made the buys wait for the sells
+  (ADR 0018).

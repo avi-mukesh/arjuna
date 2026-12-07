@@ -452,3 +452,25 @@ Shares are compared, not weights, because a deposit changes every weight but no 
 record, needs a reason, is logged and alerts, and is refused while today's orders may still
 fill. It's for a first run on an account that already holds shares, or after a person has
 investigated a halt. The runner never calls it.
+
+## 2026-12-07: The Alpaca paper adapter (slice 4)
+
+**Decision (library):** Avi chose plain `httpx` over `alpaca-py`. alpaca-py sets no network
+timeout, so a stuck connection would hang the submit job, and it brings four extra packages.
+The adapter needs only five API calls (ADR 0018).
+
+**Decision (sells first):** Avi chose to make the buys wait until the sells have filled.
+
+*Why it matters:* the planner sizes the buys assuming the sells' cash is there. A sell's cash
+only arrives once it fills. Two kinds of account:
+- A **margin account** can borrow, so a buy for more than the cash on hand still goes
+  through. Alpaca paper accounts are margin accounts.
+- A **cash account** can only spend cash it has, so it can refuse that buy.
+
+Example: hold $10,000 of CCC and $0 cash. The rebalance sells all the CCC and buys $10,000 of
+AAA. Sent a second apart, the AAA buy reaches the broker while the CCC sell is still filling: a
+cash account sees $0 and refuses it. Waiting for the sell makes paper behave like the small
+live account will need to.
+
+**Decision (ARJUNA_ENV):** `.env.example` now sets `ARJUNA_ENV=paper`, and Avi edits his own
+`.env` to match. The gate stays strict.

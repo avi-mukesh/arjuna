@@ -126,3 +126,11 @@ class SimBroker(Broker):
 
     def fills(self, client_order_ids: Iterable[str]) -> list[Fill]:
         return [self._fills[i] for i in client_order_ids if i in self._fills]
+
+    def unfinished(self, client_order_ids: Iterable[str]) -> list[str]:
+        """Always none: an accepted order fills at once, in full."""
+        return []
+
+    def untradable(self, symbols: Iterable[str]) -> dict[str, str]:
+        """A symbol with no price can't be traded here."""
+        return {s: "no price" for s in symbols if s not in self._prices}

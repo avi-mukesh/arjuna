@@ -114,6 +114,12 @@ class SpyBroker(Broker):
     def fills(self, client_order_ids: Iterable[str]) -> list[Fill]:
         return []
 
+    def unfinished(self, client_order_ids: Iterable[str]) -> list[str]:
+        return []
+
+    def untradable(self, symbols: Iterable[str]) -> dict[str, str]:
+        return {}
+
 
 class ExplodingSwitch(KillSwitch):
     def is_engaged(self) -> bool:

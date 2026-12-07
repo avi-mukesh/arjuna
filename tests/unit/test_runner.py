@@ -7,7 +7,7 @@ traded; the last test runs the real trend strategy over two rebalances.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -95,10 +95,27 @@ class Alerts:
 
 
 class HookedBroker(SimBroker):
-    """A SimBroker with hooks around each send, to make it fail like a real one might."""
+    """A SimBroker with hooks around each send, to make it fail like a real one might.
+
+    Its orders fill at once, but ``unfinished`` can report them as still open for the next
+    ``open_for`` checks, like orders a real broker hasn't filled yet.
+    """
 
     before: Callable[[Order], None] | None = None
     after: Callable[[Order], None] | None = None
+    open_for: int = 0
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.polls: list[list[str]] = []
+
+    def unfinished(self, client_order_ids: Iterable[str]) -> list[str]:
+        ids = list(client_order_ids)
+        self.polls.append(ids)
+        if self.open_for > 0:
+            self.open_for -= 1
+            return ids
+        return []
 
     def _send(self, order: Order) -> None:
         if self.before is not None:
@@ -130,9 +147,14 @@ class World:
             load_history,
             alerts=self.alerts,
             clock=self.clock,
+            sleep=self.wait,
             run_id="test",
         )
         return replace(base, **changes)
+
+    def wait(self, seconds: float) -> None:
+        """The runner's sleep: time passes on the test clock."""
+        self.clock.now += dt.timedelta(seconds=seconds)
 
     def hold(self, cash: float, positions: dict[str, float]) -> None:
         """Replace the account (and the broker with it)."""
@@ -425,6 +447,74 @@ def test_the_kill_switch_engaged_mid_batch_stops_the_rest(world: World) -> None:
         plan_then_submit(world)
     assert "sent ['paper-20261207-AAA']; not sent ['paper-20261207-BBB']" in halted.value.detail
     assert set(world.weights()) == {"AAA"}
+
+
+def sell_ccc_buy_aaa_bbb(world: World) -> None:
+    """Hold 400 CCC ($10,000 of a $100,000 NAV); the targets sell it all and buy AAA and BBB."""
+    world.hold(cash=90_000.0, positions={"CCC": 400.0})
+    world.store.expected = ExpectedPositions({"CCC": 400.0}, (), at(THU, 17), "test")
+    world.strategy.weights = {"AAA": 0.2, "BBB": 0.1}
+
+
+def test_the_buys_wait_until_the_sells_have_filled(world: World) -> None:
+    """In a cash account a buy sent before the sells fill can be refused for cash (ADR 0018)."""
+    sell_ccc_buy_aaa_bbb(world)
+    world.broker.open_for = 2  # the CCC sell is still open at the first two checks
+    sent: list[tuple[str, dt.datetime]] = []
+    world.broker.before = lambda order: sent.append((order.symbol, world.clock.now))
+    result = plan_then_submit(world)
+    assert [symbol for symbol, _ in sent] == ["CCC", "AAA", "BBB"]
+    assert world.broker.polls == [["paper-20261207-CCC"]] * 3
+    assert sent[1][1] - sent[0][1] == dt.timedelta(seconds=10)  # two waits of 5 seconds
+    assert result.sent == ("paper-20261207-CCC", "paper-20261207-AAA", "paper-20261207-BBB")
+
+
+def test_buys_alone_wait_for_nothing(world: World) -> None:
+    plan_then_submit(world)
+    assert world.broker.polls == []
+
+
+def test_sells_that_dont_fill_in_time_halt_before_the_buys(world: World) -> None:
+    sell_ccc_buy_aaa_bbb(world)
+    world.broker.open_for = 1_000
+    with pytest.raises(RunHaltedError, match="the sells haven't filled") as halted:
+        plan_then_submit(world)
+    detail = halted.value.detail
+    assert "still open after 2 minutes: ['paper-20261207-CCC']" in detail
+    assert "Sent: ['paper-20261207-CCC']; already sent earlier: []" in detail
+    assert "buys not sent: ['paper-20261207-AAA', 'paper-20261207-BBB']" in detail
+    assert world.clock.now == at(MON, 9, 37)
+    assert world.broker.account().positions == ()  # CCC sold, nothing bought
+    [batch] = world.store.batches.values()
+    assert [o.symbol for o in batch.orders] == ["CCC", "AAA", "BBB"]  # all recorded first
+
+    world.broker.open_for = 0  # the sell has filled: a retry sends the buys
+    world.clock.now = at(MON, 9, 45)
+    result = world.runner().submit()
+    assert result is not None
+    assert result.sent == ("paper-20261207-AAA", "paper-20261207-BBB")
+    assert world.weights() == {"AAA": pytest.approx(0.2), "BBB": pytest.approx(0.1)}
+
+
+def test_a_failed_check_on_the_sells_halts_before_the_buys(world: World) -> None:
+    sell_ccc_buy_aaa_bbb(world)
+
+    def down(client_order_ids: Iterable[str]) -> list[str]:
+        raise ConnectionError("broker unreachable")
+
+    world.broker.unfinished = down  # type: ignore[method-assign]
+    with pytest.raises(RunHaltedError, match="cannot check whether the sells") as halted:
+        plan_then_submit(world)
+    assert "buys not sent: ['paper-20261207-AAA', 'paper-20261207-BBB']" in halted.value.detail
+
+
+def test_an_untradable_symbol_halts_before_anything_is_sent(world: World) -> None:
+    world.broker.untradable = lambda symbols: {"BBB": "not fractionable"}  # type: ignore[method-assign]
+    with pytest.raises(RunHaltedError, match="pre-trade checks failed") as halted:
+        plan_then_submit(world)
+    assert halted.value.detail == "BBB: not fractionable"
+    assert world.store.batches == {}
+    assert world.broker.account().positions == ()
 
 
 def test_a_retry_after_a_lost_reply_sends_nothing_twice(world: World) -> None:

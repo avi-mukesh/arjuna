@@ -4,11 +4,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import typer
 from typer.testing import CliRunner
 
 from arjuna import __version__
 from arjuna.cli import app
 from arjuna.config import config_hash, load_strategy
+from arjuna.execution.alpaca import KEY_ENV, SECRET_ENV
+from arjuna.risk.kill_switch import InMemoryKillSwitchStore, KillSwitch
 
 runner = CliRunner()
 
@@ -353,7 +356,7 @@ def test_a_dry_run_on_stale_data_halts(tmp_path: Path) -> None:
             ["--env", "paper", "--dry-run", "--sim", "--as-of", "2021-12-25"],
             "not a trading session",
         ),
-        (["--env", "paper", "--step", "plan"], "arrives in Phase 4 slice 4"),
+        (["--env", "paper", "--step", "plan"], f"{KEY_ENV} and {SECRET_ENV} not set"),
         (["--env", "paper", "--dry-run", "--sim", "--confirm-live"], "only for --env live"),
         (["--env", "live", "--dry-run", "--sim"], "live trading needs all three gates"),
     ],
@@ -361,7 +364,6 @@ def test_a_dry_run_on_stale_data_halts(tmp_path: Path) -> None:
 def test_run_refuses(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: list[str], message: str
 ) -> None:
-    monkeypatch.delenv("ARJUNA_ENV", raising=False)
     strategy, cache = _synthetic_setup(tmp_path)
     result = runner.invoke(app, _run_args(tmp_path, strategy, cache, *extra))
     assert result.exit_code == 1
@@ -373,7 +375,6 @@ def test_positions_show_and_accept(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     import arjuna.cli as cli
     from arjuna.execution.sim import SimBroker
 
-    monkeypatch.delenv("ARJUNA_ENV", raising=False)
     state = ["--state-dir", str(tmp_path / "state")]
     empty = runner.invoke(app, ["positions", "show", "--env", "paper", *state])
     assert "No record yet" in empty.output
@@ -385,9 +386,9 @@ def test_positions_show_and_accept(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     ]  # fmt: skip
     no_reason = runner.invoke(app, accept)
     assert no_reason.exit_code == 2  # --reason is required
-    slice4 = runner.invoke(app, [*accept, "--reason", "checked"])
-    assert slice4.exit_code == 1
-    assert "arrives in Phase 4 slice 4" in slice4.output
+    no_keys = runner.invoke(app, [*accept, "--reason", "checked"])
+    assert no_keys.exit_code == 1
+    assert f"{KEY_ENV} and {SECRET_ENV} not set" in no_keys.output
 
     def broker(env_cfg: object, kill_switch: object) -> SimBroker:
         return SimBroker(kill_switch, cash=1_000.0, positions={"SPY": 2.5}, prices={"SPY": 500.0})  # type: ignore[arg-type]
@@ -399,3 +400,21 @@ def test_positions_show_and_accept(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     shown = runner.invoke(app, ["positions", "show", "--env", "paper", *state])
     assert "SPY" in shown.output
     assert "2.500000 shares" in shown.output
+
+
+def test_the_paper_broker_is_alpaca_and_the_live_one_waits_for_phase_8(
+    monkeypatch: pytest.MonkeyPatch, configs_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import arjuna.cli as cli
+    from arjuna.config.loader import load_environment
+    from arjuna.execution.alpaca import AlpacaBroker
+
+    monkeypatch.setenv(KEY_ENV, "test-key-not-real")
+    monkeypatch.setenv(SECRET_ENV, "test-secret-not-real")
+    switch = KillSwitch(InMemoryKillSwitchStore())
+    paper = cli._broker(load_environment(configs_dir / "environments" / "paper.yaml"), switch)
+    assert isinstance(paper, AlpacaBroker)  # made without any request
+    paper.close()
+    with pytest.raises(typer.Exit):
+        cli._broker(load_environment(configs_dir / "environments" / "live.yaml"), switch)
+    assert "comes in Phase 8" in capsys.readouterr().err

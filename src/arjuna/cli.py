@@ -29,7 +29,8 @@ from arjuna.data.calendar import TradingCalendar
 from arjuna.data.panel import PricePanel, build_panel
 from arjuna.data.provider import DataError
 from arjuna.data.tiingo import TiingoProvider
-from arjuna.execution.broker import Broker
+from arjuna.execution.alpaca import AlpacaBroker
+from arjuna.execution.broker import Broker, BrokerError
 from arjuna.execution.sim import SimBroker
 from arjuna.live.gates import LiveGateError, check_gates
 from arjuna.live.runner import (
@@ -441,12 +442,17 @@ def _gates_or_exit(env_cfg: EnvironmentConfig, confirm_live: bool) -> None:
 
 
 def _broker(env_cfg: EnvironmentConfig, kill_switch: KillSwitch) -> Broker:
-    """The environment's real broker."""
+    """The environment's real broker. Only Alpaca paper for now: live comes in Phase 8."""
     if env_cfg.broker is BrokerKind.SIM:
         raise _fail("ERROR: a sim broker keeps no account between runs; use --sim with --dry-run")
+    if env_cfg.broker is BrokerKind.ALPACA_PAPER:
+        try:
+            return AlpacaBroker.paper_from_env(kill_switch)
+        except BrokerError as exc:
+            raise _fail(f"ERROR: {exc}") from exc
     raise _fail(
-        f"ERROR: the {env_cfg.broker.value} broker arrives in Phase 4 slice 4; "
-        "until then use --dry-run --sim"
+        f"ERROR: the {env_cfg.broker.value} broker comes in Phase 8, after the paper period and "
+        "Avi's approval"
     )
 
 
@@ -641,6 +647,8 @@ def run(
                 typer.echo(f"Sent {sent}; already sent by an earlier attempt {already}")
     except RunHaltedError as exc:
         raise _fail(f"HALTED: {exc.subject}\n{exc.detail}") from exc
+    finally:
+        broker.close()
     _echo_notes(notes)
     if sim:
         typer.echo(
@@ -735,10 +743,11 @@ def positions_accept(
     _gates_or_exit(env_cfg, confirm_live)
     calendar = TradingCalendar()
     kill_switch = KillSwitch(FileKillSwitchStore(kill_switch_path))
+    broker = _broker(env_cfg, kill_switch)
     live_runner = Runner(
         cfg,
         env_cfg,
-        _broker(env_cfg, kill_switch),
+        broker,
         kill_switch,
         LocalRunStore(state_dir / env.value),
         calendar,
@@ -749,6 +758,8 @@ def positions_accept(
         record = live_runner.accept_positions(reason)
     except (ValueError, RunHaltedError) as exc:
         raise _fail(f"ERROR: {exc}") from exc
+    finally:
+        broker.close()
     typer.echo(f"Accepted: {record.note}")
     for symbol, qty in sorted(record.positions.items()):
         typer.echo(f"  {symbol:<6} {qty:>16.6f} shares")

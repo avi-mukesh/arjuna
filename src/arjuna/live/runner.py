@@ -17,11 +17,14 @@ ADR 0003, ADR 0017).
    config that changed since the plan: halt.
 2. Kill switch, settle and reconcile again.
 3. Size the orders from the account as it is now (``plan_orders``), then the pre-trade checks
-   (``check_orders``). Any breach halts. On a retry, what the earlier attempt traded counts
-   against the day's turnover cap.
+   (``check_orders``, and the broker's own: every symbol tradable and fractionable). Any
+   breach halts. On a retry, what the earlier attempt traded counts against the day's
+   turnover cap.
 4. Record the orders, then send them one at a time; the broker checks the kill switch before
-   each. An order the broker already has (same id) counts as sent, so retrying a failed
-   submit is safe: it builds the same ids (ADR 0016). The first refused order stops the rest.
+   each. Sells go first, and the buys wait until the sells have filled, so the buys never
+   need cash that hasn't arrived yet (ADR 0018). An order the broker already has (same id)
+   counts as sent, so retrying a failed submit is safe: it builds the same ids (ADR 0016).
+   The first refused order stops the rest.
 
 A halt alerts and raises ``RunHaltedError``; nothing after it runs. A dry run does every step but
 saves and sends nothing, and reports (rather than stops for) the kill switch and the schedule.
@@ -30,6 +33,7 @@ saves and sends nothing, and reports (rather than stops for) the kill switch and
 from __future__ import annotations
 
 import datetime as dt
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import NoReturn
@@ -50,6 +54,7 @@ from arjuna.execution.broker import (
     Fill,
     Order,
     OrderRejectedError,
+    Side,
 )
 from arjuna.execution.order_planner import (
     OrderPlan,
@@ -73,6 +78,11 @@ SUBMIT_BEFORE_CLOSE = pd.Timedelta(minutes=30)
 """Too close to the close, a day order might not fill before it expires."""
 TURNOVER_EPSILON = 1e-6
 """Fraction of NAV. Less cap than this left over is none."""
+SELL_FILL_WAIT = pd.Timedelta(minutes=2)
+"""How long the buys wait for the sells to fill before the run halts (ADR 0018)."""
+POLL_SECONDS = 5.0
+"""Between checks on the sells: about 12 requests a minute per sell, well inside Alpaca's
+rate limit."""
 
 
 def _utc_now() -> dt.datetime:
@@ -130,6 +140,7 @@ class Runner:
     """Price history up to and including the given session."""
     alerts: Alerter = field(default_factory=LogAlerter)
     clock: Callable[[], dt.datetime] = _utc_now
+    sleep: Callable[[float], None] = time.sleep
     run_id: str = ""
 
     # ------------------------------------------------------------------ the two steps
@@ -267,6 +278,7 @@ class Runner:
             )
         except RiskLimitBreachError as exc:
             self._halt("pre-trade checks failed", "\n".join(exc.breaches))
+        self._check_tradable(order_plan.orders)
         if initial_deployment:
             message = f"turnover cap {cap} of NAV for this rebalance (ADR 0002)"
             if dry_run:
@@ -377,6 +389,20 @@ class Runner:
         except Exception as exc:  # any broker failure: we can't see the account, so stop
             self._halt("cannot read the broker account", repr(exc))
 
+    def _check_tradable(self, orders: Sequence[Order]) -> None:
+        symbols = sorted({o.symbol for o in orders})
+        if not symbols:
+            return
+        try:
+            problems = self.broker.untradable(symbols)
+        except Exception as exc:
+            self._halt("cannot check the symbols at the broker", repr(exc))
+        if problems:
+            self._halt(
+                "pre-trade checks failed",
+                "\n".join(f"{s}: {why}" for s, why in sorted(problems.items())),
+            )
+
     def _fills(self, batch: OrderBatch) -> list[Fill]:
         try:
             return self.broker.fills([o.client_order_id for o in batch.orders])
@@ -457,7 +483,8 @@ class Runner:
     def _send_batch(
         self, trade_date: dt.date, orders: Sequence[Order]
     ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-        """Record the orders (merged with any earlier attempt's), then send them in order."""
+        """Record the orders (merged with any earlier attempt's), then send them: the sells,
+        then, once those have filled, the buys."""
         batches = self._store(self.store.load_batches)
         earlier = next((b.orders for b in batches if b.trade_date == trade_date), ())
         known = {o.client_order_id for o in earlier}
@@ -466,10 +493,14 @@ class Runner:
         )
         self._store(lambda: self.store.save_batch(batch))
 
+        sells = [o for o in orders if o.side is Side.SELL]
+        ordered = [*sells, *(o for o in orders if o.side is Side.BUY)]
         sent: list[str] = []
         already: list[str] = []
-        for i, order in enumerate(orders):
-            unsent = [o.client_order_id for o in orders[i:]]
+        for i, order in enumerate(ordered):
+            unsent = [o.client_order_id for o in ordered[i:]]
+            if sells and i == len(sells):  # the first buy
+                self._wait_for_sells([o.client_order_id for o in sells], sent, already, unsent)
             try:
                 self.broker.submit(order)
             except DuplicateOrderError:
@@ -491,3 +522,34 @@ class Runner:
                 )
             sent.append(order.client_order_id)
         return tuple(sent), tuple(already)
+
+    def _wait_for_sells(
+        self, ids: list[str], sent: list[str], already: list[str], unsent: list[str]
+    ) -> None:
+        """Wait until none of these sells can fill any more, or halt after ``SELL_FILL_WAIT``.
+
+        A sell refused or cancelled after it was accepted also counts as finished: if its cash
+        is then missing, the buy that needed it is refused and the run halts.
+        """
+        deadline = self._now() + SELL_FILL_WAIT
+        progress = f"Sent: {sent}; already sent earlier: {already}; buys not sent: {unsent}."
+        pending = ids
+        while True:
+            try:
+                pending = self.broker.unfinished(pending)
+            except Exception as exc:
+                self._halt(
+                    "cannot check whether the sells have filled",
+                    f"{exc!r}. {progress} A retry is safe.",
+                )
+            if not pending:
+                return
+            if self._now() >= deadline:
+                minutes = SELL_FILL_WAIT.total_seconds() / 60
+                self._halt(
+                    "the sells haven't filled",
+                    f"still open after {minutes:g} minutes: {pending}. {progress} Once they fill, "
+                    "a retry sends the buys.",
+                )
+            log.info("waiting_for_sells", open=pending)
+            self.sleep(POLL_SECONDS)

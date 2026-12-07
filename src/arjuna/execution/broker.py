@@ -1,7 +1,8 @@
 """The broker interface and the objects it trades in (ADR 0015).
 
 The same strategy runs in backtest, paper and live; only the ``Broker`` changes (``SimBroker``
-in tests and dry runs, Alpaca paper/live later). Amounts are in the account currency (USD).
+in tests and dry runs, ``AlpacaBroker`` for paper, ADR 0018). Amounts are in the account
+currency (USD).
 
 **Every order goes through ``Broker.submit``,** which checks the kill switch first and sends
 nothing if it is engaged or the check fails (CLAUDE.md safety rule 5). Subclasses implement
@@ -38,6 +39,11 @@ class Side(StrEnum):
 
 class OrderRejectedError(RuntimeError):
     """The broker refused an order (no price, not enough cash or shares, a reused id...)."""
+
+
+class BrokerError(RuntimeError):
+    """The broker couldn't be reached, or answered in a way we don't understand. Unlike
+    ``OrderRejectedError``, nobody refused anything: an order may or may not have arrived."""
 
 
 class DuplicateOrderError(OrderRejectedError):
@@ -224,3 +230,19 @@ class Broker(ABC):
     @abstractmethod
     def fills(self, client_order_ids: Iterable[str]) -> list[Fill]:
         """Fills so far for these orders, in the order given; unfilled ones are left out."""
+
+    @abstractmethod
+    def unfinished(self, client_order_ids: Iterable[str]) -> list[str]:
+        """Those of these orders that may still fill, in the order given. Filled, cancelled,
+        expired and refused orders are finished; ids the broker doesn't know are left out."""
+
+    @abstractmethod
+    def untradable(self, symbols: Iterable[str]) -> dict[str, str]:
+        """Symbols this broker can't trade the way Arjuna orders them, with the reason.
+
+        Every order is a fractional market order (ADR 0003), so a symbol must be active,
+        tradable and fractionable. Checked before any order of a rebalance is sent.
+        """
+
+    def close(self) -> None:  # noqa: B027 (optional hook: most brokers hold no connection)
+        """Release connections. Nothing to release by default."""
