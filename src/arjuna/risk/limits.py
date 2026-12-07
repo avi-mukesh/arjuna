@@ -9,7 +9,9 @@ The checks:
 
 * every order is for an allowed symbol (``allowed_symbols``, or else the strategy's universe),
   and there's at most one order per symbol;
-* no order is larger than ``max_order_notional`` (ADR 0014: halt, don't shrink);
+* no order is larger than ``max_order_notional`` (ADR 0014: halt, don't shrink), except an
+  exit: a share-count sell can only sell what's held (checked below), and the positions the
+  limit would catch are full-size ones leaving the book (ADR 0014, 2026-12-06);
 * every sell is of a symbol held, for no more than is held (shares, or dollars of market value):
   a cash account can't go short;
 * total traded / NAV is within the day's turnover limit (``turnover_limit``);
@@ -117,7 +119,8 @@ def check_orders(
                 continue
         else:
             raise AssertionError("unreachable: an Order has a notional or a qty")
-        if value > limits.max_order_notional:
+        is_exit = qty is not None  # exits only: Order allows qty for sells alone
+        if value > limits.max_order_notional and not is_exit:
             breaches.append(
                 f"{order.side.value} {order.symbol} for {value:,.2f} is above the "
                 f"{limits.max_order_notional:,.2f} order limit"

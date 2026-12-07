@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +22,7 @@ from arjuna.config import (
 )
 from arjuna.config.loader import find_configs_dir
 from arjuna.config.schema import EnvName, StrategyConfig
+from tests.unit.strategy_helpers import make_config
 
 # ------------------------------------------------------------ committed files
 
@@ -49,6 +52,19 @@ def test_committed_live_config_is_disabled(configs_dir: Path) -> None:
     """Safety regression test: the committed live.yaml must never enable live trading."""
     cfg = load_environment(configs_dir / "environments" / "live.yaml")
     assert cfg.live.enabled is False
+
+
+def test_backtest_models_the_paper_accounts_limits(strategy_path: Path, configs_dir: Path) -> None:
+    """ADR 0014: the backtest applies paper's risk limits, so the two stay one strategy."""
+    backtest = load_strategy(strategy_path)
+    risk = load_environment(configs_dir / "environments" / "paper.yaml").risk
+    assert backtest.backtest.max_daily_turnover == risk.max_daily_turnover
+    assert backtest.backtest.max_order_weight == pytest.approx(
+        risk.max_order_notional / backtest.backtest.initial_capital
+    )
+    # The engine exempts the first build from cash from the turnover cap. That matches live
+    # only while the initial-deployment cap (ADR 0002) can't bind, i.e. is >= max gross.
+    assert risk.initial_deployment_max_turnover >= backtest.constraints.max_gross_leverage
 
 
 def test_us_universe_matches_plan(configs_dir: Path) -> None:
@@ -133,6 +149,20 @@ def test_hash_changes_when_universe_changes(strategy_path: Path, configs_dir: Pa
     base = config_hash(StrategyConfig.model_validate(raw))
     raw["universe"]["assets"] = raw["universe"]["assets"][:-1]
     assert config_hash(StrategyConfig.model_validate(raw)) != base
+
+
+def test_unset_backtest_limits_keep_old_hashes() -> None:
+    """Configs from before the backtest limits existed must keep their ledger hash (ADR 0014):
+    unset limits are left out of what's hashed (the base config kept 09974b0e... this way)."""
+    cfg = make_config()
+    dumped = cfg.model_dump(mode="json")
+    assert dumped["backtest"]["max_daily_turnover"] is None  # ordinary dumps still show them
+    for key in ("max_daily_turnover", "max_order_weight"):
+        del dumped["backtest"][key]
+    canonical = json.dumps(dumped, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    assert config_hash(cfg) == hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    capped = make_config(backtest={"start": "2022-01-03", "max_daily_turnover": 0.5})
+    assert config_hash(capped) != config_hash(cfg)
 
 
 def test_omitted_default_hashes_like_explicit_default(

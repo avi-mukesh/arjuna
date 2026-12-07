@@ -21,7 +21,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel
 
-from arjuna.config.schema import EnvironmentConfig, StrategyConfig, UniverseConfig
+from arjuna.config.schema import HASHING, EnvironmentConfig, StrategyConfig, UniverseConfig
 
 
 class ConfigError(Exception):
@@ -69,7 +69,6 @@ def load_environment(path: Path) -> EnvironmentConfig:
 
 def config_hash(model: BaseModel) -> str:
     """SHA-256 of the model's canonical JSON form (sorted keys, no whitespace)."""
-    canonical = json.dumps(
-        model.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=True
-    )
+    dumped = model.model_dump(mode="json", context={HASHING: True})
+    canonical = json.dumps(dumped, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

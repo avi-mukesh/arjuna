@@ -79,6 +79,22 @@ BACKTEST_LONG_SHORT = BACKTEST_CONFIG.model_copy(
     update={"constraints": BACKTEST_CONFIG.constraints.model_copy(update={"allow_short": True})}
 )
 
+# Tight risk limits (ADR 0014) on the loose sizing above, so the turnover scaling and the
+# order-size halt both act often on the test panel even with exits exempt from the halt
+# (test_the_capped_backtest_scales_and_halts checks they do).
+BACKTEST_CAPPED = make_config(
+    signal={"signal_type": "scaled"},
+    constraints={"max_weight_per_asset": 1.0, "max_gross_leverage": 3.0},
+    backtest={"start": "2021-03-01", "max_daily_turnover": 0.3, "max_order_weight": 0.15},
+)
+
+
+def _capped(panel: PricePanel) -> pd.DataFrame:
+    res = run_backtest(BACKTEST_CAPPED, panel, CAL)
+    return pd.concat(
+        [_backtest(panel, BACKTEST_CAPPED), res.turnover_scale, res.halted.astype(float)], axis=1
+    )
+
 
 FUNCTIONS: dict[str, Callable[[PricePanel], pd.DataFrame]] = {
     "total_returns": lambda p: p.total_returns(),
@@ -92,6 +108,7 @@ FUNCTIONS: dict[str, Callable[[PricePanel], pd.DataFrame]] = {
     "strategy_trend_following": lambda p: TrendFollowing().weight_history(p, STRATEGY_CONFIG),
     "backtest": _backtest,
     "backtest_long_short": lambda p: _backtest(p, BACKTEST_LONG_SHORT),
+    "backtest_capped": _capped,
 }
 
 
@@ -174,6 +191,14 @@ def test_truncated_history_gives_same_answer(name: str) -> None:
         # such as length-based rules or dropped empty columns
         # also catches code that breaks on short history, as live trading would on day one
         pd.testing.assert_frame_equal(full, truncated)
+
+
+def test_the_capped_backtest_scales_and_halts() -> None:
+    """Guard the guard: the capped backtest above must exercise both rules, and still trade."""
+    res = run_backtest(BACKTEST_CAPPED, PANEL, CAL)
+    assert (res.turnover_scale < 1.0).sum() >= 10
+    assert res.halted.sum() >= 3
+    assert ((res.turnover > 0) & ~res.halted).sum() >= 10
 
 
 def test_scramble_changes_only_the_future() -> None:

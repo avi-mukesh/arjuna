@@ -36,6 +36,10 @@ class BacktestReport:
     net: BacktestResult
     gross: BacktestResult
     benchmarks: dict[str, BacktestResult]
+    max_daily_turnover: float | None = None
+    """The turnover cap the strategy run used (ADR 0014); None if it had none."""
+    max_order_weight: float | None = None
+    """The order limit the strategy run used (ADR 0014); None if it had none."""
 
     @property
     def columns(self) -> dict[str, pd.Series]:
@@ -72,6 +76,8 @@ def build_report(
         net=run_backtest(config, panel, calendar),
         gross=run_backtest(config, panel, calendar, with_costs=False),
         benchmarks=standard_benchmarks(config, panel, calendar),
+        max_daily_turnover=config.backtest.max_daily_turnover,
+        max_order_weight=config.backtest.max_order_weight,
     )
 
 
@@ -154,6 +160,17 @@ def render(report: BacktestReport) -> str:
             f"  Borrow fees on shorts   {borrow:,.0f} in total (included in the cost drag above)"
         )
     out.append(f"  Trading days            {rebalances} ({rebalances / report.years:.0f} per year)")
+    if report.max_daily_turnover is not None:
+        out.append(
+            f"  {'Turnover cap':<24}{int(((net.turnover_scale < 1.0) & ~net.halted).sum())} "
+            "rebalances scaled "
+            f"down to fit {report.max_daily_turnover:g} of NAV (ADR 0014)"
+        )
+    if report.max_order_weight is not None:
+        out.append(
+            f"  {'Order limit':<24}{int(net.halted.sum())} rebalances skipped: an order (not an "
+            f"exit) above {report.max_order_weight:g} of NAV (live halts them)"
+        )
     out.append(
         f"  Time invested           {_pct(float((exposure > 0).mean()), 0)} of sessions, "
         f"average exposure {_pct(float(exposure.mean()), 0)} of NAV"

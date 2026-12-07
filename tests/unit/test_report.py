@@ -149,3 +149,22 @@ def test_benchmark_symbol_listed_after_the_start_is_a_clear_error() -> None:
     )
     with pytest.raises(ValueError, match="benchmark symbol IEF has prices only from"):
         standard_benchmarks(config, panel, CAL)
+
+
+def test_report_lines_for_the_risk_limits_count_each_rebalance_once() -> None:
+    """ADR 0014: a rebalance that was scaled and then halted traded nothing, so it counts as
+    skipped, not as scaled. No limits in the config, no lines."""
+    assert "Turnover cap" not in render(build_report(CONFIG, PANEL, CAL))
+    config = make_config(  # big weights, so some scaled rebalances still have a big buy
+        signal={"signal_type": "scaled"},
+        constraints={"max_weight_per_asset": 1.0, "max_gross_leverage": 3.0},
+        backtest={"start": "2022-01-03", "max_daily_turnover": 0.3, "max_order_weight": 0.2},
+    )
+    report = build_report(config, PANEL, CAL)
+    net = report.net
+    both = int(((net.turnover_scale < 1.0) & net.halted).sum())
+    assert both > 0  # the case this test is about happens here
+    scaled_only = int(((net.turnover_scale < 1.0) & ~net.halted).sum())
+    text = render(report)
+    assert f"{scaled_only} rebalances scaled down to fit 0.3 of NAV" in text
+    assert f"{int(net.halted.sum())} rebalances skipped" in text

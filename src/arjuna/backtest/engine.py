@@ -14,6 +14,16 @@ fill at the open of t+1. Each session is simulated as two legs:
    The cap limits *buys* only: nothing is sold to undo drift, so with ``max_gross`` below 1 the
    book can drift above it. At 1.0 drift can't push it over (long-only, cash >= 0), so the
    engine never borrows.
+
+   Then the live risk limits, modelled as the order planner and pre-trade checks apply them
+   (ADR 0014):
+
+   * **Turnover cap** (``max_turnover``): if sum |trades| is above it, every trade is scaled by
+     one factor to fit. The rest waits for later rebalances (the band compares targets with
+     what is held). The first build from cash is exempt: it has its own cap (ADR 0002).
+   * **Order limit** (``max_order``): if any trade, after scaling, is bigger than this fraction
+     of NAV, live halts the whole rebalance, so nothing trades at that open. Trades toward a
+     target of 0 are exempt, as live exempts exits (ADR 0014, 2026-12-06).
 3. **Intraday** (open to close of t): the *new* holdings earn r_id = close / open - 1.
 
 Between rebalances weights drift with prices; nothing is traded. Uninvested NAV is cash earning
@@ -41,7 +51,7 @@ from arjuna.backtest.costs import CostModel
 from arjuna.config.schema import StrategyConfig
 from arjuna.data.calendar import Frequency, TradingCalendar
 from arjuna.data.panel import PricePanel
-from arjuna.portfolio.rebalance import band_mask, fit_buys
+from arjuna.portfolio.rebalance import band_mask, fit_buys, turnover_scale
 from arjuna.signals.volatility import TRADING_DAYS
 from arjuna.strategies.registry import get_strategy
 
@@ -65,6 +75,12 @@ class BacktestResult:
     """Borrow fees on short positions, charged at each session's open, in account currency."""
     turnover: pd.Series
     """Sum of |trades| per session."""
+    turnover_scale: pd.Series
+    """Factor every trade was multiplied by at each open to fit the turnover cap (ADR 0014):
+    1.0 unless the cap bound."""
+    halted: pd.Series
+    """True on opens whose rebalance was skipped because a trade (not an exit) was above the
+    order limit."""
 
 
 def rebalance_flags(
@@ -101,17 +117,23 @@ def simulate(
     costs: CostModel,
     allow_short: bool = False,
     borrow_fee: float = 0.0,
+    max_turnover: float | None = None,
+    max_order: float | None = None,
 ) -> BacktestResult:
     """Run the day loop. ``decide[i]`` marks sessions whose close is a rebalance decision.
 
     The simulation begins in cash at the close of the last session before ``start``; a decision
-    on that close trades at the open of the first session.
+    on that close trades at the open of the first session. ``max_turnover`` and ``max_order``
+    are fractions of NAV; ``None`` means no limit (the benchmarks use none).
     """
     _check_targets(targets, panel, allow_short)
     if decide.shape != (len(panel.sessions),):
         raise ValueError("decide must have one flag per session")
     if band < 0 or max_gross <= 0 or initial_capital <= 0 or borrow_fee < 0:
         raise ValueError("need band >= 0, max_gross > 0, initial_capital > 0, borrow_fee >= 0")
+    for name, limit in (("max_turnover", max_turnover), ("max_order", max_order)):
+        if limit is not None and not limit > 0:
+            raise ValueError(f"{name} must be > 0 (or None for no limit), got {limit}")
     if not (costs.rate.index.equals(targets.columns)):
         raise ValueError("cost model symbols must match the panel's")
 
@@ -140,10 +162,13 @@ def simulate(
     trades_out = np.zeros((n_days, n_assets))
     costs_out = np.zeros(n_days)
     borrow_out = np.zeros(n_days)
+    scale_out = np.ones(n_days)
+    halted_out = np.zeros(n_days, dtype=bool)
     daily_fee = borrow_fee / TRADING_DAYS
 
     nav = float(initial_capital)
     held = np.zeros(n_assets)  # weights at the latest close
+    deployed = False  # the first build from cash has happened (ADR 0002)
     pending: tuple[np.ndarray, np.ndarray] | None = None
     if decide[first - 1]:
         pending = (target[first - 1], band_mask(target[first - 1], held, band))
@@ -185,13 +210,21 @@ def simulate(
                     _fail("no open price to trade", day, symbols, trading & ~price_ok)
                 rate = np.where(trading, costs.rates_at(open_[i]), 0.0)
                 delta = fit_buys(delta, weights, rate, max_gross)
-                cost = float((rate * np.abs(delta)).sum() * nav_open)
-                dollars = (weights + delta) * nav_open
-                nav_open -= cost
-                weights = dollars / nav_open
-                trades_out[k] = delta
-                costs_out[k] = cost
                 pending = None
+                if max_turnover is not None and deployed:
+                    scale_out[k] = turnover_scale(delta, max_turnover)
+                    delta = delta * scale_out[k]
+                checked = np.where(goal == 0.0, 0.0, np.abs(delta))  # exits are exempt
+                if max_order is not None and (checked > max_order).any():
+                    halted_out[k] = True  # live halts the whole rebalance: nothing trades
+                else:
+                    cost = float((rate * np.abs(delta)).sum() * nav_open)
+                    dollars = (weights + delta) * nav_open
+                    nav_open -= cost
+                    weights = dollars / nav_open
+                    trades_out[k] = delta
+                    costs_out[k] = cost
+                    deployed = deployed or bool(trading.any())
 
             # 3. Intraday: new holdings.
             r_id = close[i] / open_[i] - 1.0
@@ -223,6 +256,8 @@ def simulate(
         costs=pd.Series(costs_out, index=index, name="costs"),
         borrow_costs=pd.Series(borrow_out, index=index, name="borrow_costs"),
         turnover=trades.abs().sum(axis=1).rename("turnover"),
+        turnover_scale=pd.Series(scale_out, index=index, name="turnover_scale"),
+        halted=pd.Series(halted_out, index=index, name="halted"),
     )
 
 
@@ -243,7 +278,8 @@ def run_backtest(
     with_costs: bool = True,
 ) -> BacktestResult:
     """Strategy targets for every session, then the day loop with the config's schedule,
-    band, leverage cap and costs. ``with_costs=False`` gives the gross run for the cost drag."""
+    band, leverage cap, risk limits and costs. ``with_costs=False`` gives the gross run for the
+    cost drag (the limits still apply: they aren't costs)."""
     targets = get_strategy(config.strategy).weight_history(panel, config)
     costs = (
         CostModel.from_universe(config.universe, config.backtest.extra_slippage_bps)
@@ -262,4 +298,6 @@ def run_backtest(
         costs=costs,
         allow_short=config.constraints.allow_short,
         borrow_fee=config.backtest.borrow_fee if with_costs else 0.0,
+        max_turnover=config.backtest.max_daily_turnover,
+        max_order=config.backtest.max_order_weight,
     )

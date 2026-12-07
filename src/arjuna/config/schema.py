@@ -14,9 +14,20 @@ from __future__ import annotations
 
 import datetime as dt
 from enum import StrEnum
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializationInfo,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
+
+HASHING = "config_hash"
+"""Serialization-context key ``config_hash`` sets: the dump is for hashing (ADR 0001)."""
 
 # --------------------------------------------------------------------------- base
 
@@ -147,6 +158,29 @@ class BacktestConfig(StrictModel):
     """Annual fee on the value of short positions (only used with constraints.allow_short).
     0.5% is an assumption for liquid, easy-to-borrow ETFs; hard-to-borrow ones cost far more
     (ADR 0013)."""
+    max_daily_turnover: Fraction | None = None
+    """Turnover cap per rebalance (sum of |trades| / NAV). Above it every trade is scaled by one
+    factor to fit, as the live order planner does (ADR 0014). Mirrors paper's
+    ``risk.max_daily_turnover``. The first build from cash is exempt (ADR 0002). ``None``: no
+    cap."""
+    max_order_weight: Fraction | None = None
+    """Largest single trade, as a fraction of NAV. A rebalance with a bigger trade (after the
+    turnover scaling) is skipped, as the live pre-trade check halts it (ADR 0014); exits are
+    exempt there and here. Mirrors paper's ``risk.max_order_notional`` / ``initial_capital``.
+    ``None``: no limit."""
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_limits(
+        self, handler: SerializerFunctionWrapHandler, info: SerializationInfo
+    ) -> dict[str, Any]:
+        # When hashing, leave out the limits if unset, so configs from before they existed
+        # keep their config hash and the trial ledger still recognises them (ADR 0014).
+        data: dict[str, Any] = handler(self)
+        if isinstance(info.context, dict) and info.context.get(HASHING):
+            for key in ("max_daily_turnover", "max_order_weight"):
+                if data.get(key) is None:
+                    data.pop(key, None)
+        return data
 
     @model_validator(mode="after")
     def _start_before_end(self) -> Self:

@@ -177,6 +177,13 @@ def test_sweeping_a_backtest_date_says_the_period_varies() -> None:
     assert "Period: varies by grid point" in render_sweep(result)
 
 
+def test_sweeping_another_backtest_setting_keeps_the_period() -> None:
+    """Only start and end move the dates; the limits, costs and capital live in backtest too."""
+    params = [Param("backtest.max_daily_turnover", (None, 0.5))]
+    rendered = render_sweep(run_sweep(CONFIG, params, PANEL, CAL))
+    assert "Period: 2022-01-03 .. latest" in rendered
+
+
 def test_a_sweep_cannot_rename_the_config() -> None:
     """The name labels the run in the ledger; sweeping it would only duplicate the base."""
     with pytest.raises(ValueError, match="cannot change 'name'"):

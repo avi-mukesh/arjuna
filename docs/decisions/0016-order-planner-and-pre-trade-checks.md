@@ -31,7 +31,8 @@ after the open, as dollar amounts (ADR 0003), and the pre-trade limits decided i
   the spread shows up in the fill price.
 - **Pre-trade checks** (`risk/limits.py`, `check_orders`) run on the whole plan before anything
   is sent and list every breach. Any breach halts the rebalance; nothing is adjusted. They
-  check: allowed symbols, one order per symbol, the order size, every sell is of a symbol held
+  check: allowed symbols, one order per symbol, the order size (exits exempt, ADR 0014),
+  every sell is of a symbol held
   and for no more than is held (in shares or in dollars), turnover and gross
   exposure (with a cent per order of rounding allowance), and that the plan was sized from this
   account's NAV. `turnover_limit` applies ADR 0002: the initial-deployment cap needs the flag
@@ -40,7 +41,7 @@ after the open, as dollar amounts (ADR 0003), and the pre-trade limits decided i
 ## Consequences
 - A property test runs random accounts and targets through the planner, the checks and
   `SimBroker`: the checks always pass, and a cash account never rejects an order.
-- Until slice 2b the backtest doesn't scale turnover or halt on order size, so heavy weeks
-  still differ between backtest and planner.
+- Since slice 2b the backtest applies the same turnover scaling and order-size rule
+  (ADR 0014), so heavy weeks match between backtest and planner.
 - If prices move against us between sizing and filling, a fully invested rebalance can end with
   a buy rejected for cash. Slice 4 (Alpaca) decides whether to keep a small cash buffer.

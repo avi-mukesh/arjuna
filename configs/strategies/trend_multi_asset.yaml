@@ -31,3 +31,6 @@ backtest:
   initial_capital: 100000
   extra_slippage_bps: 2.0  # post-open fill vs official open (ADR 0003); calibrate in Phase 7
   borrow_fee: 0.005         # annual, on short value; only used if allow_short (ADR 0013)
+  # Paper's risk limits, as the live order planner applies them (ADR 0014):
+  max_daily_turnover: 0.5   # = paper risk.max_daily_turnover: bigger rebalances are scaled to fit
+  max_order_weight: 0.25    # = paper max_order_notional / initial_capital: a bigger order (not an exit) skips the rebalance

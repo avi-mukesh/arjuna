@@ -390,3 +390,39 @@ limit (C).
 After that scaling, 6 of 890 rebalances still have one order above the $25,000 order-size limit
 (largest 0.26 of NAV). Avi chose to **halt** those weeks rather than scale them too, so the
 order-size check stays a hard tripwire for errors.
+
+## 2026-12-06: The risk limits in the backtest (slice 2b)
+
+**Q (prediction).** The backtest had no turnover cap and a Sharpe of 0.76. 16% of weekly
+rebalances trade more than 0.5 of NAV, and about 6 would halt on order size. What do the two
+rules do to the Sharpe?
+
+*Avi:* Lower it noticeably.
+
+*Feedback:* A natural guess, but the turnover cap barely moved it: 0.758 → 0.761. Why:
+- Only 144 of 898 rebalances (16%) hit the cap, and the median scale factor was 0.80. A typical
+  capped week trades 80% of its plan and the last 20% a week later.
+- The signals look back 1, 3, 6 and 12 months. One week is a small slice of that, so next
+  week's target is nearly the same and being a week late costs little.
+- Some postponed trades were never needed, because the target moved back in the meantime.
+  Turnover fell from 13.9x to 13.0x NAV a year and costs from $19,840 to $18,534.
+
+The delay and the savings roughly cancel. The general lesson: a slow strategy can tolerate slow
+execution. A strategy with days-long signals would pay far more for the same cap.
+
+**Decision (where the limits live):** Avi chose the strategy YAML, as fractions of NAV
+(`backtest.max_daily_turnover: 0.5`, `backtest.max_order_weight: 0.25`), so they're in the
+config hash. A test checks they match paper.yaml.
+
+**Finding: the order-size halt was blocking exits.** Without the turnover cap the halt *raised*
+the Sharpe to 0.80, which was suspicious for about 20 events. Every halted rebalance turned out
+to be a full exit: selling a position held at the 25% cap (TIP, IEF, UUP) that had drifted just
+above 0.25 of NAV, e.g. TIP held at 0.252 with target 0 on 2020-03-16. The $25,000 limit equals
+the largest position, so it blocked risk-reducing exits, and kept blocking them week after week
+(the position stayed too big to sell). The Sharpe gain was mostly luck: about half of it came
+from keeping TIP through March 2020, which recovered.
+
+**Decision (risk limits):** Avi chose to exempt exits from the order-size check, in live and in
+the backtest (ADR 0014). An exit can only sell what's held, and the limit still guards buys and
+dollar sells. With positions capped at 0.25 the limit now never binds in the backtest. Final:
+Sharpe 0.76, deflated Sharpe 99.6% over 33 distinct configs.

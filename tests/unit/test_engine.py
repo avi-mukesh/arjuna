@@ -46,6 +46,8 @@ def run(
     start_row: int = 1,
     allow_short: bool = False,
     borrow_fee: float = 0.0,
+    max_turnover: float | None = None,
+    max_order: float | None = None,
 ) -> BacktestResult:
     t = pd.DataFrame(targets, index=panel.sessions, columns=list(panel.symbols))
     return simulate(
@@ -60,6 +62,8 @@ def run(
         costs=costs or CostModel.free(list(panel.symbols)),
         allow_short=allow_short,
         borrow_fee=borrow_fee,
+        max_turnover=max_turnover,
+        max_order=max_order,
     )
 
 
@@ -204,6 +208,76 @@ def test_input_checks() -> None:
     missing_open = panel_from({"X": [100, np.nan, 100]}, {"X": flat(3)})
     with pytest.raises(ValueError, match="no open price to trade"):
         run(missing_open, [[0.1]] * 3, [True, False, False])
+    with pytest.raises(ValueError, match="max_turnover must be > 0"):
+        run(panel, [[0.1]] * 3, [True, False, False], max_turnover=0.0)
+    with pytest.raises(ValueError, match="max_order must be > 0"):
+        run(panel, [[0.1]] * 3, [True, False, False], max_order=-1.0)
+
+
+# ---------------------------------------------------------------- risk limits (ADR 0014)
+
+TWO = {"X": flat(5), "Y": flat(5)}
+THREE = {"X": flat(5), "Y": flat(5), "Z": flat(5)}
+WEEKS_1_TO_3 = [True, True, True, False, False]
+
+
+def test_turnover_above_the_cap_scales_every_trade_by_one_factor() -> None:
+    """Cap 0.4. Week 1 builds 0.6 of X from cash: exempt, it has its own cap (ADR 0002).
+    Week 2 switches X for Y: turnover 1.2, so every trade x 1/3. Week 3 has the same targets:
+    the rest of the switch is 0.8, x 1/2. The target is reached over several rebalances."""
+    panel = panel_from(TWO, TWO)
+    res = run(panel, [[0.6, 0.0]] + [[0.0, 0.6]] * 4, WEEKS_1_TO_3, max_turnover=0.4)
+    np.testing.assert_allclose(
+        res.trades.to_numpy(), [[0.6, 0.0], [-0.2, 0.2], [-0.2, 0.2], [0.0, 0.0]]
+    )
+    np.testing.assert_allclose(res.turnover_scale, [1.0, 1 / 3, 0.5, 1.0])
+    np.testing.assert_allclose(res.weights.iloc[-1], [0.2, 0.4])
+    assert not res.halted.any()
+
+
+def test_an_order_above_the_limit_skips_the_whole_rebalance() -> None:
+    """Limit 0.5. Week 2 would buy 0.55 more of X and exit Y: live halts the whole rebalance,
+    so neither trades and nothing is paid. Week 3 asks for less, and trades."""
+    panel = panel_from(TWO, TWO)
+    costs = CostModel(
+        rate=pd.Series(5e-4, index=["X", "Y"]),
+        commission_per_share=pd.Series(0.0, index=["X", "Y"]),
+    )
+    targets = [[0.4, 0.4], [0.95, 0.0], [0.6, 0.0], [0.6, 0.0], [0.6, 0.0]]
+    res = run(panel, targets, WEEKS_1_TO_3, costs=costs, max_order=0.5)
+    assert res.halted.tolist() == [False, True, False, False]
+    np.testing.assert_allclose(res.trades.iloc[1], [0.0, 0.0])
+    assert res.costs.iloc[1] == 0.0
+    np.testing.assert_allclose(res.trades.iloc[2], [0.2, -0.4], rtol=1e-3)
+
+
+def test_an_exit_above_the_order_limit_still_trades() -> None:
+    """ADR 0014 (2026-12-06): X bought at 0.5 rises 20% to 0.545 of NAV, then its target goes
+    to 0. Selling it all is an exit, exempt from the 0.5 limit. Cutting it to 0.01 instead
+    isn't an exit, and halts."""
+    prices = {"X": [100, 100, 120, 120, 120], "Y": flat(5)}
+    panel = panel_from(prices, prices)
+    decide = [True, False, True, False, False]
+    exits = run(panel, [[0.5, 0.0]] * 2 + [[0.0, 0.0]] * 3, decide, max_order=0.5)
+    assert not exits.halted.any()
+    assert exits.trades["X"].iloc[2] == pytest.approx(-0.6 / 1.1)
+    assert exits.weights["X"].iloc[-1] == 0.0
+    trims = run(panel, [[0.5, 0.0]] * 2 + [[0.01, 0.0]] * 3, decide, max_order=0.5)
+    assert trims.halted.tolist() == [False, False, True, False]
+
+
+def test_the_order_limit_is_judged_after_the_turnover_scaling() -> None:
+    """Switching 0.3 of X and 0.3 of Y into 0.6 of Z needs a 0.6 order, above the 0.3 limit.
+    With the 0.5 turnover cap the trades are scaled by 0.5 / 1.2 first (Z +0.25), so the
+    rebalance goes ahead, as it would in the order planner."""
+    panel = panel_from(THREE, THREE)
+    targets = [[0.3, 0.3, 0.0]] + [[0.0, 0.0, 0.6]] * 4
+    decide = [True, True, False, False, False]
+    unscaled = run(panel, targets, decide, max_order=0.3)
+    assert unscaled.halted.tolist() == [False, True, False, False]
+    scaled = run(panel, targets, decide, max_turnover=0.5, max_order=0.3)
+    assert not scaled.halted.any()
+    np.testing.assert_allclose(scaled.trades.iloc[1], [-0.125, -0.125, 0.25])
 
 
 # ---------------------------------------------------------------- shorts
@@ -301,6 +375,31 @@ def test_run_backtest_end_to_end() -> None:
     after_decision = decide.shift(1, fill_value=False).loc[net.trades.index]
     assert not (net.turnover[~after_decision] > 0).any()
     assert (net.turnover[after_decision] > 0).any()
+    # No limits in the config: nothing scaled or skipped.
+    assert (net.turnover_scale == 1.0).all()
+    assert not net.halted.any()
+
+
+def test_run_backtest_applies_the_configs_limits() -> None:
+    panel = build_panel(
+        make_panel_bars(D(2021, 1, 4), D(2023, 12, 29), seed=11),
+        CAL,
+        D(2021, 1, 1),
+        D(2023, 12, 31),
+    )
+    start = "2022-01-03"
+    capped = run_backtest(
+        make_config(backtest={"start": start, "max_daily_turnover": 0.1}), panel, CAL
+    )
+    first_build = capped.turnover.gt(0).idxmax()  # exempt (ADR 0002)
+    assert capped.turnover[first_build] > 0.1
+    assert (capped.turnover.drop(first_build) <= 0.1 + 1e-12).all()
+    assert (capped.turnover_scale < 1.0).any()
+    limited = run_backtest(
+        make_config(backtest={"start": start, "max_order_weight": 0.05}), panel, CAL
+    )
+    assert limited.halted.any()
+    assert (limited.trades.abs().to_numpy() <= 0.05 + 1e-12).all()
 
 
 def test_cost_model_rejects_misaligned_series() -> None:

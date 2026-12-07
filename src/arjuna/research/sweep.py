@@ -235,7 +235,7 @@ def render_sweep(sweep: SweepResult) -> str:
     first = sweep.points[0]
     period = (
         "varies by grid point (a backtest date is swept)"
-        if any(p.path.startswith("backtest.") for p in sweep.params)
+        if any(p.path in ("backtest.start", "backtest.end") for p in sweep.params)
         else f"{first.config.backtest.start} .. {first.config.backtest.end or 'latest'}   "
         f"({first.summary.n_obs} sessions)"
     )

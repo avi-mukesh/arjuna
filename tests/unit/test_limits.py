@@ -53,9 +53,20 @@ def test_a_normal_rebalance_passes() -> None:
 
 
 def test_an_order_above_the_order_limit_halts_instead_of_shrinking() -> None:
-    """ADR 0014: 6 of 890 backtest rebalances had an order of 0.26 NAV against the 0.25 limit."""
+    """ADR 0014: the order-size check is a tripwire for errors; nothing is shrunk."""
     [message] = breaches(planned(buy("TIP", 26_000.0)), CASH)
     assert "TIP for 26,000.00 is above the 25,000.00 order limit" in message
+
+
+def test_an_exit_above_the_order_limit_goes_ahead() -> None:
+    """ADR 0014 (2026-12-06): TIP held at the 25% cap rose to $26,000. Selling all of it is an
+    exit, so it isn't held to the order limit; a dollar sell of the same size still is."""
+    snapshot = account(74_000.0, {"TIP": (260.0, 100.0)})
+    exit_all = planned(Order("r1-TIP", "TIP", Side.SELL, qty=260.0))
+    check_orders(exit_all, snapshot, limits(), universe=UNIVERSE)
+    dollars = planned(Order("r1-TIP", "TIP", Side.SELL, notional=26_000.0))
+    [message] = breaches(dollars, snapshot)
+    assert "sell TIP for 26,000.00 is above the 25,000.00 order limit" in message
 
 
 def test_every_breach_is_listed() -> None:
