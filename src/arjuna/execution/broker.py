@@ -40,6 +40,14 @@ class OrderRejectedError(RuntimeError):
     """The broker refused an order (no price, not enough cash or shares, a reused id...)."""
 
 
+class DuplicateOrderError(OrderRejectedError):
+    """The broker already has an order with this ``client_order_id``, so it was sent before.
+
+    The runner counts it as already sent: that is what makes retrying a rebalance safe, since
+    a retry builds the same ids (ADR 0016, ADR 0017).
+    """
+
+
 def _positive(name: str, value: float) -> None:
     if not (math.isfinite(value) and value > 0):
         raise ValueError(f"{name} must be a positive number, got {value}")

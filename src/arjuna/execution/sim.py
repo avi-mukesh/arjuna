@@ -24,6 +24,7 @@ from arjuna.execution.broker import (
     QTY_TOLERANCE,
     AccountSnapshot,
     Broker,
+    DuplicateOrderError,
     Fill,
     Order,
     OrderRejectedError,
@@ -84,7 +85,7 @@ class SimBroker(Broker):
 
     def _send(self, order: Order) -> None:
         if order.client_order_id in self._fills:
-            raise OrderRejectedError(f"client_order_id {order.client_order_id!r} was already used")
+            raise DuplicateOrderError(f"client_order_id {order.client_order_id!r} was already used")
         price = self._prices.get(order.symbol)
         if price is None:
             raise OrderRejectedError(f"no price for {order.symbol}")

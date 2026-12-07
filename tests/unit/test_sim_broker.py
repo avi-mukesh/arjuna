@@ -6,7 +6,7 @@ import datetime as dt
 
 import pytest
 
-from arjuna.execution.broker import Order, OrderRejectedError, Side
+from arjuna.execution.broker import DuplicateOrderError, Order, OrderRejectedError, Side
 from arjuna.execution.sim import SimBroker
 from arjuna.risk.kill_switch import InMemoryKillSwitchStore, KillSwitch, KillSwitchEngagedError
 from tests.unit.broker_helpers import open_switch
@@ -97,6 +97,18 @@ def test_refused_orders_change_nothing(order: Order, message: str) -> None:
     with pytest.raises(OrderRejectedError, match=message):
         broker.submit(order)
     assert broker.account() == before
+
+
+def test_a_reused_id_is_a_duplicate_not_just_a_refusal() -> None:
+    """The runner counts DuplicateOrderError as "already sent" (ADR 0017); other refusals halt."""
+    broker = tlt_account()
+    broker.submit(sell("paper-20261207-TLT", qty=5.0))
+    with pytest.raises(DuplicateOrderError):
+        broker.submit(sell("paper-20261207-TLT", qty=5.0))
+    assert broker.account().positions[0].qty == pytest.approx(10.0)  # sold once, not twice
+    with pytest.raises(OrderRejectedError) as refused:
+        broker.submit(sell("other", qty=50.0))
+    assert not isinstance(refused.value, DuplicateOrderError)
 
 
 def test_the_kill_switch_stops_the_sim_too() -> None:

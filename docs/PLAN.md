@@ -86,6 +86,19 @@ Steps on each scheduled run:
    - The first rebalance from cash may use `--initial-deployment`, which swaps in `risk.initial_deployment_max_turnover` only if the account holds no positions (ADR 0002).
 7. Persist targets, orders and (on the next run) fills. Send a summary alert.
 
+*Built in Phase 4 slice 3 (ADR 0017):*
+- The runner is two jobs: `arjuna run --env paper --step plan` after the decision close, and
+  `--step submit` between 1 minute after the next open and 30 minutes before its close.
+- Reconcile runs in both jobs, before anything else touches the account. Expected positions
+  are a baseline plus the fills of Arjuna's own orders.
+- Orders are recorded before they are sent. A retried submit counts orders the broker already
+  has as sent, and counts their turnover against the day's cap.
+- A person adopts the broker's positions with `arjuna positions accept --reason ...`.
+- `arjuna kill-switch status|engage|disengage`.
+- Records are local JSON in `data/state/<env>/` until Phase 5.
+- **Phase 5:** run the plan job early on the morning of t+1, once bar t is in the cache and
+  final.
+
 ### Tracking error (key paper-trading output)
 A daily job compares paper fills against the prices the backtest assumed, giving the **implementation shortfall** in bps.
 

@@ -268,3 +268,134 @@ def test_backtest_that_never_invests_still_prints_its_report(
     assert result.exit_code == 0, result.output
     assert "Deflated Sharpe ratio: n/a" in result.output
     assert "Monthly returns" in result.output
+
+
+# ------------------------------------------------------------------ paper / live (ADR 0017)
+
+
+def test_the_kill_switch_commands(tmp_path: Path) -> None:
+    switch = ["--kill-switch", str(tmp_path / "kill_switch.json")]
+    status = runner.invoke(app, ["kill-switch", "status", *switch])
+    assert status.exit_code == 0
+    assert "ENGAGED (never set" in status.output
+
+    blank = runner.invoke(app, ["kill-switch", "disengage", "--reason", "  ", *switch])
+    assert blank.exit_code == 1
+    assert "say why" in blank.output
+
+    assert (
+        runner.invoke(app, ["kill-switch", "disengage", "--reason", "checked", *switch]).exit_code
+        == 0
+    )
+    assert "disengaged since" in runner.invoke(app, ["kill-switch", "status", *switch]).output
+    assert runner.invoke(app, ["kill-switch", "engage", *switch]).exit_code == 0  # no reason needed
+    status = runner.invoke(app, ["kill-switch", "status", *switch])
+    assert "ENGAGED since" in status.output
+    assert "engaged with no reason given" in status.output
+
+
+def test_an_unreadable_kill_switch_shows_as_engaged(tmp_path: Path) -> None:
+    path = tmp_path / "kill_switch.json"
+    path.write_text("{not json")
+    result = runner.invoke(app, ["kill-switch", "status", "--kill-switch", str(path)])
+    assert "ENGAGED (the file can't be read" in result.output
+
+
+def _run_args(tmp_path: Path, strategy: Path, cache: Path, *extra: str) -> list[str]:
+    return [
+        "run",
+        "--config", str(strategy),
+        "--env-dir", str(strategy.parents[1] / "environments"),
+        "--state-dir", str(tmp_path / "state"),
+        "--kill-switch", str(tmp_path / "kill_switch.json"),
+        "--cache-dir", str(cache),
+        *extra,
+    ]  # fmt: skip
+
+
+def test_a_simulated_dry_run_prints_the_plan_and_the_orders(tmp_path: Path) -> None:
+    strategy, cache = _synthetic_setup(tmp_path)
+    args = _run_args(tmp_path, strategy, cache, "--env", "paper", "--dry-run", "--sim")
+    result = runner.invoke(app, [*args, "--as-of", "2021-12-31"])
+    assert result.exit_code == 0, result.output
+    assert (
+        "Plan: decided at the close of 2021-12-31, trades at the open of 2022-01-03"
+        in result.output
+    )
+    assert "Orders: " in result.output
+    assert "paper-20220103-" in result.output
+    assert "note: the kill switch is engaged or has never been set" in result.output
+    assert "Dry run: nothing saved, nothing sent." in result.output
+    assert not (tmp_path / "state").exists()
+
+
+def test_a_dry_run_on_stale_data_halts(tmp_path: Path) -> None:
+    strategy, cache = _synthetic_setup(tmp_path)  # bars end 2021-12-31
+    result = runner.invoke(
+        app, _run_args(tmp_path, strategy, cache, "--env", "paper", "--dry-run", "--sim")
+    )
+    assert result.exit_code == 1
+    assert "HALTED: price data is stale" in result.output
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (["--env", "paper"], "a real run is one step"),
+        (["--env", "paper", "--step", "plan", "--sim"], "--sim only with --dry-run"),
+        (["--env", "paper", "--step", "submit", "--dry-run", "--sim"], "needs the plan step"),
+        (
+            ["--env", "paper", "--step", "plan", "--initial-deployment"],
+            "belongs to the submit step",
+        ),
+        (["--env", "backtest", "--dry-run", "--sim"], "--env must be paper or live"),
+        (
+            ["--env", "paper", "--dry-run", "--sim", "--as-of", "2021-12-25"],
+            "not a trading session",
+        ),
+        (["--env", "paper", "--step", "plan"], "arrives in Phase 4 slice 4"),
+        (["--env", "paper", "--dry-run", "--sim", "--confirm-live"], "only for --env live"),
+        (["--env", "live", "--dry-run", "--sim"], "live trading needs all three gates"),
+    ],
+)
+def test_run_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: list[str], message: str
+) -> None:
+    monkeypatch.delenv("ARJUNA_ENV", raising=False)
+    strategy, cache = _synthetic_setup(tmp_path)
+    result = runner.invoke(app, _run_args(tmp_path, strategy, cache, *extra))
+    assert result.exit_code == 1
+    assert message in result.output
+    assert not (tmp_path / "state").exists()
+
+
+def test_positions_show_and_accept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import arjuna.cli as cli
+    from arjuna.execution.sim import SimBroker
+
+    monkeypatch.delenv("ARJUNA_ENV", raising=False)
+    state = ["--state-dir", str(tmp_path / "state")]
+    empty = runner.invoke(app, ["positions", "show", "--env", "paper", *state])
+    assert "No record yet" in empty.output
+
+    strategy, _cache = _synthetic_setup(tmp_path)
+    accept = [
+        "positions", "accept", "--env", "paper", "--config", str(strategy),
+        "--env-dir", str(strategy.parents[1] / "environments"), *state,
+    ]  # fmt: skip
+    no_reason = runner.invoke(app, accept)
+    assert no_reason.exit_code == 2  # --reason is required
+    slice4 = runner.invoke(app, [*accept, "--reason", "checked"])
+    assert slice4.exit_code == 1
+    assert "arrives in Phase 4 slice 4" in slice4.output
+
+    def broker(env_cfg: object, kill_switch: object) -> SimBroker:
+        return SimBroker(kill_switch, cash=1_000.0, positions={"SPY": 2.5}, prices={"SPY": 500.0})  # type: ignore[arg-type]
+
+    monkeypatch.setattr(cli, "_broker", broker)
+    accepted = runner.invoke(app, [*accept, "--reason", "moved in by hand"])
+    assert accepted.exit_code == 0, accepted.output
+    assert "Accepted: accepted from the broker: moved in by hand" in accepted.output
+    shown = runner.invoke(app, ["positions", "show", "--env", "paper", *state])
+    assert "SPY" in shown.output
+    assert "2.500000 shares" in shown.output

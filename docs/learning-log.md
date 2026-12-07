@@ -426,3 +426,29 @@ from keeping TIP through March 2020, which recovered.
 the backtest (ADR 0014). An exit can only sell what's held, and the limit still guards buys and
 dollar sells. With positions capped at 0.25 the limit now never binds in the backtest. Final:
 Sharpe 0.76, deflated Sharpe 99.6% over 33 distinct configs.
+
+## 2026-12-07: Reconciliation (slice 3)
+
+**Q (reconciliation).** Arjuna's records say the account should hold 100 SPY. SPY is $500 and
+the account is worth $100,000. The broker reports 103 SPY. The tolerance is 0.01 of NAV per
+asset, and the runner halts only above it. What should the runner do?
+
+*Avi:* Halt and alert.
+
+*Feedback:* Right. The gap is 3 shares × $500 = $1,500, which is 0.015 of NAV: above 0.01.
+- Carrying on would trade from a picture of the account that something unknown has changed.
+- Trading the 3 shares away would be worse. If the record is the wrong side (shares moved in by
+  hand, say), it undoes a real decision. If the account is wrong (an order Arjuna didn't send),
+  it hides the evidence. Only a person can tell which (CLAUDE.md rule 6).
+- At 101 shares the gap would be 0.005, inside the tolerance: carry on. The planner sizes from
+  the broker's real 101 shares, and the record keeps its own count. So if SPY is later sold in
+  full, the record is left at −1 share and the next run halts on it after all
+  (docs/concepts/reconciliation.md).
+
+Shares are compared, not weights, because a deposit changes every weight but no share count.
+
+**Decision (adopting the broker's positions):** Avi chose a command,
+`arjuna positions accept --env paper --reason "..."`. It copies the broker's positions into the
+record, needs a reason, is logged and alerts, and is refused while today's orders may still
+fill. It's for a first run on an account that already holds shares, or after a person has
+investigated a halt. The runner never calls it.

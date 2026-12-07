@@ -117,6 +117,9 @@ uv run arjuna backtest configs/strategies/trend_multi_asset.yaml
 uv run arjuna sweep configs/strategies/trend_multi_asset.yaml --param 'rebalance.band=[0.01, 0.02, 0.03]' --param 'vol.halflife=[20, 60, 120]'
 uv run arjuna walkforward configs/strategies/trend_multi_asset.yaml --param 'rebalance.band=[0.01, 0.02, 0.03]' --window anchored --train-years 5
 uv run arjuna run --env paper --dry-run   # plan orders, print them, submit nothing
+uv run arjuna run --env paper --dry-run --sim --as-of 2026-11-20   # same, all-cash simulated account
+uv run arjuna kill-switch status          # engage | disengage --reason "..."
+uv run arjuna positions show --env paper  # accept --env paper --reason "..." after a halt
 ```
 
 ---

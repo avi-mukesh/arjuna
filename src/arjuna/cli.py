@@ -1,12 +1,16 @@
 """Arjuna command-line interface.
 
-So far: ``validate``, ``version``, ``data update|status``, ``backtest``, ``sweep`` and
-``walkforward``. ``run`` and ``status`` arrive in later phases (see docs/PLAN.md).
+Research: ``validate``, ``version``, ``data update|status``, ``backtest``, ``sweep`` and
+``walkforward``. Paper/live: ``run``, ``kill-switch status|engage|disengage`` and
+``positions show|accept`` (ADR 0017). ``status`` arrives in a later phase (docs/PLAN.md).
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import os
+from collections.abc import Callable, Iterable
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
@@ -18,11 +22,23 @@ from arjuna import __version__
 from arjuna.backtest.engine import BacktestResult
 from arjuna.backtest.report import build_report, render
 from arjuna.config import ConfigError, StrategyConfig, config_hash, load_strategy
+from arjuna.config.loader import load_environment
+from arjuna.config.schema import BrokerKind, EnvironmentConfig, EnvName
 from arjuna.data.cache import BarCache
 from arjuna.data.calendar import TradingCalendar
 from arjuna.data.panel import PricePanel, build_panel
 from arjuna.data.provider import DataError
 from arjuna.data.tiingo import TiingoProvider
+from arjuna.execution.broker import Broker
+from arjuna.execution.sim import SimBroker
+from arjuna.live.gates import LiveGateError, check_gates
+from arjuna.live.runner import (
+    PlanResult,
+    RunHaltedError,
+    Runner,
+    SubmitResult,
+    latest_closed_session,
+)
 from arjuna.logs import configure_logging
 from arjuna.research.deflated_sharpe import deflated_sharpe, render_dsr
 from arjuna.research.sweep import SweepPoint, parse_param, render_sweep, run_sweep
@@ -33,6 +49,9 @@ from arjuna.research.trial_ledger import (
     record_run,
 )
 from arjuna.research.walk_forward import render_walk_forward, walk_forward
+from arjuna.risk.kill_switch import DEFAULT_KILL_SWITCH_PATH, FileKillSwitchStore, KillSwitch
+from arjuna.storage.base import InMemoryRunStore, RunStore
+from arjuna.storage.local import DEFAULT_STATE_DIR, LocalRunStore
 from arjuna.strategies.registry import get_strategy
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help="Arjuna trading system.")
@@ -359,6 +378,380 @@ def walkforward(
     log.info("walkforward_done", oos_sharpe=round(trial.sharpe, 3), ratio=result.oos_is_ratio)
     typer.echo(render_walk_forward(result))
     typer.echo(_ledger_note(ledger, run_id))
+
+
+# ------------------------------------------------------------------ paper / live (ADR 0017)
+
+kill_app = typer.Typer(no_args_is_help=True, help="Stop or allow every order (fails closed).")
+positions_app = typer.Typer(no_args_is_help=True, help="The runner's record of expected positions.")
+app.add_typer(kill_app, name="kill-switch")
+app.add_typer(positions_app, name="positions")
+
+DEFAULT_STRATEGY = Path("configs/strategies/trend_multi_asset.yaml")
+DEFAULT_ENV_DIR = Path("configs/environments")
+
+
+class Step(StrEnum):
+    PLAN = "plan"
+    SUBMIT = "submit"
+    BOTH = "both"
+
+
+EnvOpt = Annotated[EnvName, typer.Option("--env", help="paper or live.")]
+StrategyOpt = Annotated[
+    Path, typer.Option("--config", help="Strategy config YAML.", exists=True, dir_okay=False)
+]
+EnvDirOpt = Annotated[Path, typer.Option(help="Directory of environment configs (<env>.yaml).")]
+StateDirOpt = Annotated[
+    Path, typer.Option(help="The runner's records; one sub-directory per environment.")
+]
+KillSwitchOpt = Annotated[Path, typer.Option("--kill-switch", help="Kill switch state file.")]
+ConfirmLiveOpt = Annotated[
+    bool,
+    typer.Option(
+        "--confirm-live", help="One of the three gates for --env live (CLAUDE.md rule 1)."
+    ),
+]
+
+
+def _fail(message: str) -> typer.Exit:
+    """Print to stderr; the caller raises the returned Exit (exit code 1)."""
+    typer.echo(message, err=True)
+    return typer.Exit(code=1)
+
+
+def _load_env_or_exit(env: EnvName, env_dir: Path) -> EnvironmentConfig:
+    if env is EnvName.BACKTEST:
+        raise _fail("ERROR: --env must be paper or live (backtests use `arjuna backtest`)")
+    path = env_dir / f"{env.value}.yaml"
+    try:
+        cfg = load_environment(path)
+    except (ConfigError, ValidationError) as exc:
+        raise _fail(f"INVALID: {path}\n{exc}") from exc
+    if cfg.env is not env:
+        raise _fail(f"ERROR: {path} is for env {cfg.env.value!r}, not {env.value!r}")
+    return cfg
+
+
+def _gates_or_exit(env_cfg: EnvironmentConfig, confirm_live: bool) -> None:
+    try:
+        check_gates(env_cfg, confirm_live=confirm_live, environ=os.environ)
+    except LiveGateError as exc:
+        raise _fail(f"REFUSED: {exc}") from exc
+
+
+def _broker(env_cfg: EnvironmentConfig, kill_switch: KillSwitch) -> Broker:
+    """The environment's real broker."""
+    if env_cfg.broker is BrokerKind.SIM:
+        raise _fail("ERROR: a sim broker keeps no account between runs; use --sim with --dry-run")
+    raise _fail(
+        f"ERROR: the {env_cfg.broker.value} broker arrives in Phase 4 slice 4; "
+        "until then use --dry-run --sim"
+    )
+
+
+def _history_loader(
+    cfg: StrategyConfig, cache_dir: Path, source: str, calendar: TradingCalendar
+) -> Callable[[dt.date], PricePanel]:
+    """All cached history up to the decision session, or to the oldest latest bar if the
+    data stops earlier (the runner then halts: stale data)."""
+    cache = BarCache(cache_dir, source, calendar)
+
+    def load(decision: dt.date) -> PricePanel:
+        bars = {s: cache.load(s) for s in cfg.universe.symbols}
+        empty = sorted(s for s, b in bars.items() if b.empty)
+        if empty:
+            raise DataError(f"no cached bars for {empty}; run `arjuna data update`")
+        first = min(b.index[0] for b in bars.values()).date()
+        last = min(decision, min(b.index[-1] for b in bars.values()).date())
+        return build_panel(bars, calendar, first, last)
+
+    return load
+
+
+def _sim_broker(cfg: StrategyConfig, kill_switch: KillSwitch, history: PricePanel) -> SimBroker:
+    """An all-cash account of ``backtest.initial_capital``, priced at the latest close."""
+    closes = history.close.iloc[-1].dropna()
+    return SimBroker(
+        kill_switch,
+        cash=round(cfg.backtest.initial_capital, 2),
+        prices={str(s): float(p) for s, p in closes.items()},
+    )
+
+
+def _render_plan(result: PlanResult) -> str:
+    plan, account = result.record, result.account
+    weights = account.weights()
+    lines = [
+        f"Plan: decided at the close of {plan.decision_date}, "
+        f"trades at the open of {plan.trade_date}",
+        f"NAV {account.nav:,.2f}, config {plan.config_hash[:12]}",
+        "",
+        f"{'symbol':<7}{'held':>8}{'target':>8}  trade",
+    ]
+    for symbol in sorted(set(plan.targets) | set(weights)):
+        held, target = weights.get(symbol, 0.0), plan.targets.get(symbol, 0.0)
+        mark = "yes" if symbol in plan.trade else "-"
+        lines.append(f"{symbol:<7}{held:>8.4f}{target:>8.4f}  {mark}")
+    return "\n".join(lines)
+
+
+def _render_orders(result: SubmitResult) -> str:
+    plan = result.plan
+    prices = {p.symbol: p.price for p in result.account.positions}
+    scaled = (
+        f", every trade scaled by {plan.turnover_scale:.4f} (turnover cap)"
+        if plan.turnover_scale < 1.0
+        else ""
+    )
+    lines = [f"Orders: {len(plan.orders)}, sized from NAV {plan.nav:,.2f}{scaled}"]
+    for order in plan.orders:
+        if order.qty is not None:
+            size = f"{order.qty:.6f} shares (~{order.value_at(prices[order.symbol]):,.2f})"
+        else:
+            size = f"{order.notional:,.2f}"
+        lines.append(
+            f"  {order.side.value:<4} {order.symbol:<6} {size:>28}  {order.client_order_id}"
+        )
+    lines.append(f"Turnover {plan.turnover:.4f} of NAV")
+    if plan.dropped:
+        lines.append(f"Below the minimum order, not placed: {', '.join(plan.dropped)}")
+    return "\n".join(lines)
+
+
+def _echo_notes(notes: Iterable[str]) -> None:
+    for note in dict.fromkeys(notes):  # unique, in order
+        typer.echo(f"note: {note}")
+
+
+def _utc_now() -> dt.datetime:
+    return dt.datetime.now(dt.UTC)
+
+
+@app.command()
+def run(
+    env: EnvOpt,
+    step: Annotated[
+        Step,
+        typer.Option(help="plan (after the close), submit (after the open), or both (dry runs)."),
+    ] = Step.BOTH,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Do every step and print it; save and send nothing.")
+    ] = False,
+    sim: Annotated[
+        bool,
+        typer.Option(
+            "--sim",
+            help="Dry runs only: a simulated all-cash account of backtest.initial_capital, "
+            "priced at the decision close, instead of the broker.",
+        ),
+    ] = False,
+    as_of: Annotated[
+        dt.datetime | None,
+        typer.Option(formats=["%Y-%m-%d"], help="Dry runs only: decide at this session's close."),
+    ] = None,
+    initial_deployment: Annotated[
+        bool,
+        typer.Option(
+            "--initial-deployment",
+            help="Submit only: the one-off build from an all-cash account (ADR 0002).",
+        ),
+    ] = False,
+    confirm_live: ConfirmLiveOpt = False,
+    config: StrategyOpt = DEFAULT_STRATEGY,
+    env_dir: EnvDirOpt = DEFAULT_ENV_DIR,
+    state_dir: StateDirOpt = DEFAULT_STATE_DIR,
+    kill_switch_path: KillSwitchOpt = DEFAULT_KILL_SWITCH_PATH,
+    cache_dir: CacheDirOpt = DEFAULT_CACHE_DIR,
+    source: SourceOpt = "tiingo",
+) -> None:
+    """Run the paper/live rebalance: plan after the close, submit after the open (ADR 0003).
+
+    A real run is one step. A dry run does both by default and prints the plan and the
+    orders; it saves nothing and sends nothing. Any halt (kill switch, a reconciliation
+    mismatch, stale data, a breached limit) alerts and exits 1.
+    """
+    run_id = configure_logging()
+    if not dry_run:
+        dry_only = [f for f, on in (("--sim", sim), ("--as-of", as_of is not None)) if on]
+        if dry_only:
+            raise _fail(f"ERROR: {', '.join(dry_only)} only with --dry-run")
+        if step is Step.BOTH:
+            raise _fail(
+                "ERROR: a real run is one step: --step plan (after the close) or "
+                "--step submit (after the open)"
+            )
+    if sim and step is Step.SUBMIT:
+        raise _fail("ERROR: --sim keeps no saved plan, so it needs the plan step too (--step both)")
+    if initial_deployment and step is Step.PLAN:
+        raise _fail("ERROR: --initial-deployment belongs to the submit step")
+    cfg = _load_or_exit(config)
+    env_cfg = _load_env_or_exit(env, env_dir)
+    _gates_or_exit(env_cfg, confirm_live)
+
+    calendar = TradingCalendar()
+    kill_switch = KillSwitch(FileKillSwitchStore(kill_switch_path))
+    load_history = _history_loader(cfg, cache_dir, source, calendar)
+    clock: Callable[[], dt.datetime] = _utc_now
+    if as_of is not None:
+        session = as_of.date()
+        if not calendar.is_session(session):
+            raise _fail(f"ERROR: --as-of {session} is not a trading session")
+        after_close = calendar.session_close(session).to_pydatetime() + dt.timedelta(minutes=1)
+        clock = lambda: after_close  # noqa: E731
+    store: RunStore
+    broker: Broker
+    if sim:
+        try:
+            history = load_history(latest_closed_session(calendar, clock()))
+        except DataError as exc:
+            raise _fail(f"ERROR: {exc}") from exc
+        broker = _sim_broker(cfg, kill_switch, history)
+        store = InMemoryRunStore()
+    else:
+        broker = _broker(env_cfg, kill_switch)
+        store = LocalRunStore(state_dir / env.value)
+    live_runner = Runner(
+        cfg, env_cfg, broker, kill_switch, store, calendar, load_history, clock=clock, run_id=run_id
+    )
+
+    try:
+        notes: list[str] = []
+        planned: PlanResult | None = None
+        if step in (Step.PLAN, Step.BOTH):
+            planned = live_runner.plan(dry_run=dry_run)
+            if planned is None:
+                typer.echo("Not a rebalance day: nothing to plan.")
+                return
+            notes += planned.notes
+            typer.echo(_render_plan(planned) + "\n")
+        if step in (Step.SUBMIT, Step.BOTH):
+            submitted = live_runner.submit(
+                dry_run=dry_run,
+                initial_deployment=initial_deployment,
+                plan=planned.record if planned is not None else None,
+            )
+            if submitted is None:
+                typer.echo("No plan for today: nothing to submit.")
+                return
+            notes += submitted.notes
+            typer.echo(_render_orders(submitted))
+            if not dry_run:
+                sent, already = len(submitted.sent), len(submitted.already_sent)
+                typer.echo(f"Sent {sent}; already sent by an earlier attempt {already}")
+    except RunHaltedError as exc:
+        raise _fail(f"HALTED: {exc.subject}\n{exc.detail}") from exc
+    _echo_notes(notes)
+    if sim:
+        typer.echo(
+            "note: simulated all-cash account priced at the decision close; a real submit sizes "
+            "from the broker account after the open"
+        )
+    if dry_run:
+        typer.echo("Dry run: nothing saved, nothing sent.")
+
+
+@kill_app.command("status")
+def kill_switch_status(kill_switch_path: KillSwitchOpt = DEFAULT_KILL_SWITCH_PATH) -> None:
+    """Show the kill switch. Unset or unreadable counts as engaged (fail closed)."""
+    try:
+        state = FileKillSwitchStore(kill_switch_path).read()
+    except Exception as exc:  # unreadable: counts as engaged, like KillSwitch.is_engaged
+        typer.echo(f"ENGAGED (the file can't be read, so it counts as engaged): {exc}")
+        return
+    if state is None:
+        typer.echo("ENGAGED (never set: counts as engaged until disengaged with a reason)")
+        return
+    word = "ENGAGED" if state.engaged is not False else "disengaged"
+    typer.echo(f"{word} since {state.changed_at.isoformat()}: {state.reason}")
+
+
+@kill_app.command("engage")
+def kill_switch_engage(
+    reason: Annotated[str, typer.Option(help="Why (optional: stopping always works).")] = "",
+    kill_switch_path: KillSwitchOpt = DEFAULT_KILL_SWITCH_PATH,
+) -> None:
+    """Stop every order, in every environment, until disengaged."""
+    configure_logging()
+    KillSwitch(FileKillSwitchStore(kill_switch_path)).engage(reason)
+    typer.echo("ENGAGED: no order will be sent")
+
+
+@kill_app.command("disengage")
+def kill_switch_disengage(
+    reason: Annotated[str, typer.Option(help="Why it is safe to send orders again.")],
+    kill_switch_path: KillSwitchOpt = DEFAULT_KILL_SWITCH_PATH,
+) -> None:
+    """Allow orders again. Needs a reason: this is the step that lets money move."""
+    configure_logging()
+    try:
+        KillSwitch(FileKillSwitchStore(kill_switch_path)).disengage(reason)
+    except ValueError as exc:
+        raise _fail(f"ERROR: {exc}") from exc
+    typer.echo("disengaged: orders are allowed")
+
+
+@positions_app.command("show")
+def positions_show(env: EnvOpt, state_dir: StateDirOpt = DEFAULT_STATE_DIR) -> None:
+    """Print the expected positions the runner reconciles the broker against."""
+    if env is EnvName.BACKTEST:
+        raise _fail("ERROR: --env must be paper or live")
+    try:
+        record = LocalRunStore(state_dir / env.value).load_expected()
+    except Exception as exc:
+        raise _fail(f"ERROR: {exc}") from exc
+    if record is None:
+        typer.echo("No record yet: the first run starts from an empty account.")
+        return
+    typer.echo(f"Updated {record.updated_at.isoformat()}: {record.note}")
+    for symbol, qty in sorted(record.positions.items()):
+        typer.echo(f"  {symbol:<6} {qty:>16.6f} shares")
+    if not record.positions:
+        typer.echo("  (no positions)")
+    applied = ", ".join(map(str, record.applied[-5:])) or "none"
+    typer.echo(f"Order batches applied (latest): {applied}")
+
+
+@positions_app.command("accept")
+def positions_accept(
+    env: EnvOpt,
+    reason: Annotated[str, typer.Option(help="Why the broker's positions are right.")],
+    confirm_live: ConfirmLiveOpt = False,
+    config: StrategyOpt = DEFAULT_STRATEGY,
+    env_dir: EnvDirOpt = DEFAULT_ENV_DIR,
+    state_dir: StateDirOpt = DEFAULT_STATE_DIR,
+    kill_switch_path: KillSwitchOpt = DEFAULT_KILL_SWITCH_PATH,
+    cache_dir: CacheDirOpt = DEFAULT_CACHE_DIR,
+    source: SourceOpt = "tiingo",
+) -> None:
+    """Make the broker's positions the expected ones, after a person has checked them.
+
+    For a first run on an account that already holds shares, or after investigating a
+    reconciliation halt. Logged and alerted; the runner never does this by itself.
+    """
+    run_id = configure_logging()
+    cfg = _load_or_exit(config)
+    env_cfg = _load_env_or_exit(env, env_dir)
+    _gates_or_exit(env_cfg, confirm_live)
+    calendar = TradingCalendar()
+    kill_switch = KillSwitch(FileKillSwitchStore(kill_switch_path))
+    live_runner = Runner(
+        cfg,
+        env_cfg,
+        _broker(env_cfg, kill_switch),
+        kill_switch,
+        LocalRunStore(state_dir / env.value),
+        calendar,
+        _history_loader(cfg, cache_dir, source, calendar),
+        run_id=run_id,
+    )
+    try:
+        record = live_runner.accept_positions(reason)
+    except (ValueError, RunHaltedError) as exc:
+        raise _fail(f"ERROR: {exc}") from exc
+    typer.echo(f"Accepted: {record.note}")
+    for symbol, qty in sorted(record.positions.items()):
+        typer.echo(f"  {symbol:<6} {qty:>16.6f} shares")
 
 
 if __name__ == "__main__":
