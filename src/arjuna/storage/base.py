@@ -1,6 +1,6 @@
 """What the live runner keeps between runs, and where (ADR 0017).
 
-Three kinds of record, one set per environment:
+Four kinds of record, one set per environment:
 
 * **Plan** for a trade date: the target weights and the symbols the no-trade band chose at the
   decision close. The submit step sizes orders from it after the next open (ADR 0003).
@@ -10,6 +10,9 @@ Three kinds of record, one set per environment:
   (a baseline plus the fills of its own orders). Reconciliation compares the broker with this.
   It also lists the trade dates whose fills it includes, so applying fills and saving the
   result is one write: a crash can't apply a batch twice.
+* **Fills** for a trade date: what the batch's orders actually traded, saved when a run after
+  that day's close settles the batch (the next rebalance's plan step). The shortfall report
+  compares them with the opening price the backtest assumes (ADR 0019).
 
 Stores: in memory (tests, simulated dry runs), local JSON files (``storage/local.py``), and
 DynamoDB on AWS (Phase 5).
@@ -22,7 +25,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from arjuna.execution.broker import Order
+from arjuna.execution.broker import Fill, Order
 
 
 class StoreError(RuntimeError):
@@ -80,6 +83,14 @@ class RunStore(Protocol):
 
     def save_expected(self, expected: ExpectedPositions) -> None: ...
 
+    def load_fills(self) -> dict[dt.date, list[Fill]]:
+        """Every finished batch's fills, by trade date, oldest first."""
+        ...
+
+    def save_fills(self, trade_date: dt.date, fills: list[Fill]) -> None:
+        """Create or replace the fills for a trade date."""
+        ...
+
 
 @dataclass
 class InMemoryRunStore:
@@ -88,6 +99,7 @@ class InMemoryRunStore:
     plans: dict[dt.date, PlanRecord] = field(default_factory=dict)
     batches: dict[dt.date, OrderBatch] = field(default_factory=dict)
     expected: ExpectedPositions | None = None
+    fills: dict[dt.date, list[Fill]] = field(default_factory=dict)
 
     def load_plan(self, trade_date: dt.date) -> PlanRecord | None:
         return self.plans.get(trade_date)
@@ -106,3 +118,9 @@ class InMemoryRunStore:
 
     def save_expected(self, expected: ExpectedPositions) -> None:
         self.expected = expected
+
+    def load_fills(self) -> dict[dt.date, list[Fill]]:
+        return {d: list(self.fills[d]) for d in sorted(self.fills)}
+
+    def save_fills(self, trade_date: dt.date, fills: list[Fill]) -> None:
+        self.fills[trade_date] = list(fills)

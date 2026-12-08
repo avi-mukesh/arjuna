@@ -109,6 +109,10 @@ Steps on each scheduled run:
 ### Tracking error (key paper-trading output)
 A daily job compares paper fills against the prices the backtest assumed, giving the **implementation shortfall** in bps.
 
+*Built 2026-12-08 (ADR 0019, docs/concepts/implementation-shortfall.md):* the runner saves each
+finished batch's fills, and `arjuna shortfall --env paper` compares them with the cached
+official open, dollar-weighted, next to the backtest's modelled cost. Phase 5 runs it daily.
+
 ## 5. AWS architecture (CDK, `infra/`)
 - **EventBridge Scheduler** → **Lambda (container image)** for the runner, on two schedules: **plan** Mon–Fri at 21:30 UK time, after the US close (the runner decides whether it's a rebalance day), and **submit** at ~09:31 America/New_York on the next trading day. Set the schedule's timezone to New York, not UK: the US and UK change clocks on different dates, so a fixed 14:31 UK time drifts by an hour for a few weeks each year.
 - **S3:** a Parquet data cache, backtest reports, and the frontend's static build.

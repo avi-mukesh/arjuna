@@ -599,6 +599,43 @@ def test_fills_count_provisionally_until_the_close_then_for_good(world: World) -
     assert dict(expected.positions) == pytest.approx(held)
 
 
+def test_a_finished_batchs_fills_are_saved_for_the_shortfall_report(world: World) -> None:
+    plan_then_submit(world)
+    assert world.store.fills == {}  # the day's orders may still fill until the close
+    world.clock.now = at(NEXT_FRI, 17)
+    world.runner().plan(dry_run=True)
+    assert world.store.fills == {}  # a dry run saves nothing
+    world.runner().plan()
+    [(trade_date, fills)] = world.store.fills.items()
+    assert trade_date == MON
+    assert [(f.symbol, f.side, f.qty) for f in fills] == [
+        ("AAA", Side.BUY, 300.0),
+        ("BBB", Side.BUY, 400.0),
+    ]
+
+
+def test_fills_are_saved_before_the_record_so_a_crash_between_resaves_them(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan_then_submit(world)
+    world.clock.now = at(NEXT_FRI, 17)
+    saved = world.store.save_expected
+
+    def crash(expected: ExpectedPositions) -> None:
+        raise StoreError("disk full")
+
+    monkeypatch.setattr(world.store, "save_expected", crash)
+    with pytest.raises(RunHaltedError, match="can't be read or written"):
+        world.runner().plan()
+    assert list(world.store.fills) == [MON]  # saved before the record
+    assert MON not in world.store.load_expected().applied  # type: ignore[union-attr]
+    world.store.fills.clear()
+    monkeypatch.setattr(world.store, "save_expected", saved)
+    world.runner().plan()  # the batch is still unapplied, so its fills are fetched again
+    assert list(world.store.fills) == [MON]
+    assert MON in world.store.load_expected().applied  # type: ignore[union-attr]
+
+
 def test_fills_are_applied_once_however_often_the_plan_runs(world: World) -> None:
     plan_then_submit(world)
     world.clock.now = at(NEXT_FRI, 17)

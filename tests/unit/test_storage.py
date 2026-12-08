@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from arjuna.execution.broker import Order, Side
+from arjuna.execution.broker import Fill, Order, Side
 from arjuna.storage.base import (
     ExpectedPositions,
     InMemoryRunStore,
@@ -40,6 +40,10 @@ BATCH = OrderBatch(
     ),
 )
 EXPECTED = ExpectedPositions({"GLD": 41.5, "SPY": 3.25}, (MON,), NOW, "fills of 2026-12-07 applied")
+FILLS = [
+    Fill("paper-20261208-TLT", "TLT", Side.SELL, 15.123456789, 88.4321, NOW),
+    Fill("paper-20261208-GLD", "GLD", Side.BUY, 49.987654321, 246.97, NOW),
+]
 
 
 @pytest.fixture(params=["memory", "local"])
@@ -51,6 +55,7 @@ def test_an_empty_store_has_nothing(store: RunStore) -> None:
     assert store.load_plan(TUE) is None
     assert store.load_batches() == []
     assert store.load_expected() is None
+    assert store.load_fills() == {}
 
 
 def test_records_round_trip_exactly(store: RunStore) -> None:
@@ -61,6 +66,14 @@ def test_records_round_trip_exactly(store: RunStore) -> None:
     assert store.load_plan(MON) is None
     assert store.load_batches() == [BATCH]
     assert store.load_expected() == EXPECTED
+
+
+def test_fills_round_trip_by_trade_date_oldest_first(store: RunStore) -> None:
+    store.save_fills(TUE, FILLS)
+    store.save_fills(MON, FILLS[:1])
+    store.save_fills(MON, [])  # a save replaces: MON's orders filled nothing after all
+    assert store.load_fills() == {MON: [], TUE: FILLS}
+    assert list(store.load_fills()) == [MON, TUE]
 
 
 def test_batches_come_back_oldest_first_and_a_save_replaces(store: RunStore) -> None:
@@ -77,8 +90,14 @@ def test_local_writes_leave_no_temporary_files(tmp_path: Path) -> None:
     store.save_batch(BATCH)
     store.save_expected(EXPECTED)
     store.save_expected(EXPECTED)
+    store.save_fills(TUE, FILLS)
     files = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file())
-    assert files == ["expected.json", "orders/2026-12-08.json", "plans/2026-12-08.json"]
+    assert files == [
+        "expected.json",
+        "fills/2026-12-08.json",
+        "orders/2026-12-08.json",
+        "plans/2026-12-08.json",
+    ]
 
 
 def _corrupt(path: Path, edit: Callable[[dict[str, object]], object]) -> None:
@@ -110,6 +129,13 @@ def _corrupt(path: Path, edit: Callable[[dict[str, object]], object]) -> None:
         ),  # type: ignore[index]
         ("expected", "expected.json", "expected", lambda r: {**r, "positions": [1, 2]}),
         ("expected", "expected.json", "expected", lambda r: [r]),
+        ("fills", "fills/2026-12-08.json", "fills", lambda r: {**r, "fills": [{"qty": 1}]}),
+        (
+            "fills",
+            "fills/2026-12-08.json",
+            "fills",
+            lambda r: {**r, "fills": [{**r["fills"][0], "qty": -1}]},  # type: ignore[index]
+        ),
     ],
 )
 def test_a_malformed_record_is_a_store_error(
@@ -124,12 +150,14 @@ def test_a_malformed_record_is_a_store_error(
         "plan": lambda: store.save_plan(PLAN),
         "batch": lambda: store.save_batch(BATCH),
         "expected": lambda: store.save_expected(EXPECTED),
+        "fills": lambda: store.save_fills(TUE, FILLS),
     }[save]()
     _corrupt(tmp_path / path, edit)
     loader = {
         "plan": lambda: store.load_plan(TUE),
         "batches": store.load_batches,
         "expected": store.load_expected,
+        "fills": store.load_fills,
     }[load]
     with pytest.raises(StoreError, match="malformed"):
         loader()

@@ -5,6 +5,7 @@ Layout under ``root`` (one root per environment, e.g. ``data/state/paper``)::
     expected.json
     plans/2026-12-08.json
     orders/2026-12-08.json
+    fills/2026-12-08.json
 
 Every write goes to a temporary file of its own in the same directory and is then renamed over
 the target, so a reader never sees half a file and two writers can't clobber each other's
@@ -20,7 +21,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from arjuna.execution.broker import Order, Side
+from arjuna.execution.broker import Fill, Order, Side
 from arjuna.storage.base import ExpectedPositions, OrderBatch, PlanRecord, StoreError
 
 DEFAULT_STATE_DIR = Path("data/state")
@@ -68,6 +69,28 @@ def _order_from_json(raw: dict[str, Any]) -> Order:
         Side(raw["side"]),
         notional=raw["notional"],
         qty=raw["qty"],
+    )
+
+
+def _fill_to_json(fill: Fill) -> dict[str, Any]:
+    return {
+        "client_order_id": fill.client_order_id,
+        "symbol": fill.symbol,
+        "side": fill.side.value,
+        "qty": fill.qty,
+        "price": fill.price,
+        "filled_at": fill.filled_at.isoformat(),
+    }
+
+
+def _fill_from_json(raw: dict[str, Any]) -> Fill:
+    return Fill(
+        client_order_id=str(raw["client_order_id"]),
+        symbol=str(raw["symbol"]),
+        side=Side(raw["side"]),
+        qty=float(raw["qty"]),
+        price=float(raw["price"]),
+        filled_at=dt.datetime.fromisoformat(raw["filled_at"]),
     )
 
 
@@ -154,6 +177,26 @@ class LocalRunStore:
             )
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             raise StoreError(f"malformed expected positions {path}: {exc!r}") from exc
+
+    def load_fills(self) -> dict[dt.date, list[Fill]]:
+        folder = self.root / "fills"
+        if not folder.exists():
+            return {}
+        out: dict[dt.date, list[Fill]] = {}
+        for path in sorted(folder.glob("*.json")):
+            raw = _read_json(path)
+            try:
+                trade_date = dt.date.fromisoformat(raw["trade_date"])
+                out[trade_date] = [_fill_from_json(f) for f in raw["fills"]]
+            except (KeyError, TypeError, ValueError, AttributeError) as exc:
+                raise StoreError(f"malformed fills {path}: {exc!r}") from exc
+        return {d: out[d] for d in sorted(out)}
+
+    def save_fills(self, trade_date: dt.date, fills: list[Fill]) -> None:
+        _write_json(
+            self.root / "fills" / f"{trade_date.isoformat()}.json",
+            {"trade_date": trade_date.isoformat(), "fills": [_fill_to_json(f) for f in fills]},
+        )
 
     def save_expected(self, expected: ExpectedPositions) -> None:
         _write_json(

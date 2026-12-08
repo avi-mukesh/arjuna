@@ -1,8 +1,9 @@
 """Arjuna command-line interface.
 
 Research: ``validate``, ``version``, ``data update|status``, ``backtest``, ``sweep`` and
-``walkforward``. Paper/live: ``run``, ``kill-switch status|engage|disengage`` and
-``positions show|accept`` (ADR 0017). ``status`` arrives in a later phase (docs/PLAN.md).
+``walkforward``. Paper/live: ``run``, ``kill-switch status|engage|disengage``,
+``positions show|accept`` (ADR 0017) and ``shortfall`` (ADR 0019). ``status`` arrives in a
+later phase (docs/PLAN.md).
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
+import pandas as pd
 import structlog
 import typer
 from pydantic import ValidationError
@@ -40,6 +42,8 @@ from arjuna.live.runner import (
     SubmitResult,
     latest_closed_session,
 )
+from arjuna.live.shortfall import assumed_cost_bps, render_shortfall
+from arjuna.live.shortfall import shortfall as measure_shortfall
 from arjuna.logs import configure_logging
 from arjuna.research.deflated_sharpe import deflated_sharpe, render_dsr
 from arjuna.research.sweep import SweepPoint, parse_param, render_sweep, run_sweep
@@ -697,6 +701,48 @@ def kill_switch_disengage(
     except ValueError as exc:
         raise _fail(f"ERROR: {exc}") from exc
     typer.echo("disengaged: orders are allowed")
+
+
+@app.command("shortfall")
+def shortfall_report(
+    env: EnvOpt,
+    config: StrategyOpt = DEFAULT_STRATEGY,
+    state_dir: StateDirOpt = DEFAULT_STATE_DIR,
+    cache_dir: CacheDirOpt = DEFAULT_CACHE_DIR,
+    source: SourceOpt = "tiingo",
+) -> None:
+    """Compare paper fills with the opening prices the backtest assumes (ADR 0019).
+
+    Reads only the runner's saved fills and the price cache: no broker, no keys. A batch's
+    fills are saved when a later run settles it (the next rebalance's plan step), and each is
+    measured once its trade day's bar is cached (`arjuna data update`).
+    """
+    if env is EnvName.BACKTEST:
+        raise _fail("ERROR: --env must be paper or live")
+    cfg = _load_or_exit(config)
+    try:
+        fills = LocalRunStore(state_dir / env.value).load_fills()
+    except Exception as exc:
+        raise _fail(f"ERROR: {exc}") from exc
+    cache = BarCache(cache_dir, source, TradingCalendar())
+    bars: dict[str, pd.DataFrame | None] = {}
+
+    def open_price(symbol: str, day: dt.date) -> float | None:
+        if symbol not in bars:
+            # No file yet: the fill waits. A file that won't load is an error, not a wait.
+            bars[symbol] = cache.load(symbol) if cache.path(symbol).exists() else None
+        frame = bars[symbol]
+        stamp = pd.Timestamp(day)
+        if frame is None or stamp not in frame.index:
+            return None
+        opens: pd.Series = frame["open"]
+        return float(opens[stamp])
+
+    try:
+        report = measure_shortfall(fills, open_price, assumed_cost_bps(cfg))
+    except (DataError, ValueError) as exc:
+        raise _fail(f"ERROR: {exc}") from exc
+    typer.echo(render_shortfall(report, env.value))
 
 
 @positions_app.command("show")

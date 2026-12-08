@@ -120,6 +120,7 @@ uv run --env-file .env arjuna run --env paper --dry-run   # plan orders from the
 uv run arjuna run --env paper --dry-run --sim --as-of 2026-11-20   # same, all-cash simulated account
 uv run arjuna kill-switch status          # engage | disengage --reason "..."
 uv run arjuna positions show --env paper  # accept --env paper --reason "..." after a halt
+uv run arjuna shortfall --env paper       # paper fills vs the backtest's opening prices (ADR 0019)
 ```
 
 ---

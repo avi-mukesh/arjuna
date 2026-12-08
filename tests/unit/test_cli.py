@@ -418,3 +418,40 @@ def test_the_paper_broker_is_alpaca_and_the_live_one_waits_for_phase_8(
     with pytest.raises(typer.Exit):
         cli._broker(load_environment(configs_dir / "environments" / "live.yaml"), switch)
     assert "comes in Phase 8" in capsys.readouterr().err
+
+
+def test_shortfall_measures_saved_fills_against_the_cached_open(tmp_path: Path) -> None:
+    import datetime as dt
+
+    from arjuna.data.cache import BarCache
+    from arjuna.execution.broker import Fill, Side
+    from arjuna.storage.local import LocalRunStore
+    from tests.unit.bars_helpers import CAL
+
+    strategy, cache = _synthetic_setup(tmp_path)  # bars end 2021-12-31
+    args = [
+        "shortfall", "--env", "paper", "--config", str(strategy),
+        "--state-dir", str(tmp_path / "state"), "--cache-dir", str(cache),
+    ]  # fmt: skip
+    empty = runner.invoke(app, args)
+    assert empty.exit_code == 0, empty.output
+    assert "No fills recorded for paper yet" in empty.output
+
+    day, later = dt.date(2021, 12, 31), dt.date(2022, 1, 3)
+    spy_open = float(BarCache(cache, "tiingo", CAL).load("SPY")["open"].iloc[-1])
+    at = dt.datetime(2021, 12, 31, 14, 31, tzinfo=dt.UTC)
+    store = LocalRunStore(tmp_path / "state" / "paper")
+    store.save_fills(day, [Fill("paper-20211231-SPY", "SPY", Side.BUY, 10.0, spy_open * 1.001, at)])
+    store.save_fills(later, [Fill("paper-20220103-GLD", "GLD", Side.SELL, 5.0, 170.0, at)])
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert "1 fill on 1 trade day (2021-12-31 to 2021-12-31)" in result.output
+    assert "10.0 bp" in result.output  # bought 0.1% above the open
+    assert "Waiting for the opening price" in result.output
+    assert "2022-01-03 GLD" in result.output
+
+    # A cache file that won't load is an error, not a fill waiting for its price.
+    BarCache(cache, "tiingo", CAL).path("SPY").write_bytes(b"not parquet")
+    broken = runner.invoke(app, args)
+    assert broken.exit_code == 1
+    assert "unreadable cache file" in broken.output

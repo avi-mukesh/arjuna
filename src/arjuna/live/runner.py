@@ -416,8 +416,10 @@ class Runner:
 
         A batch whose trade day has closed is finished (day orders end at the close), so its
         fills go into the record for good, saved in one write with the list of applied dates.
-        Today's batch may still fill: its fills so far count for this comparison only. Returns
-        the expected positions and those provisional fills, by trade date.
+        The fills themselves are saved first, for the shortfall report (ADR 0019); a crash in
+        between only means they are fetched and saved again next time. Today's batch may still
+        fill: its fills so far count for this comparison only. Returns the expected positions
+        and those provisional fills, by trade date.
         """
         record = self._store(self.store.load_expected)
         batches = self._store(self.store.load_batches)
@@ -434,7 +436,7 @@ class Runner:
             changed = True
         final = dict(record.positions)
         applied = set(record.applied)
-        newly: list[dt.date] = []
+        newly: dict[dt.date, list[Fill]] = {}
         provisional: dict[dt.date, list[Fill]] = {}
         for batch in batches:
             if batch.trade_date in applied:
@@ -443,15 +445,21 @@ class Runner:
             if now >= self._close(batch.trade_date):
                 final = apply_fills(final, fills)
                 applied.add(batch.trade_date)
-                newly.append(batch.trade_date)
+                newly[batch.trade_date] = fills
             else:
                 provisional[batch.trade_date] = fills
+        if save:
+            for trade_date, fills in newly.items():
+                self._save_fills(trade_date, fills)
         if (changed or newly) and save:
             note = f"fills of {', '.join(map(str, newly))} applied" if newly else record.note
             updated = ExpectedPositions(final, tuple(sorted(applied)), now.to_pydatetime(), note)
             self._store(lambda: self.store.save_expected(updated))
         pending = [f for fills in provisional.values() for f in fills]
         return apply_fills(final, pending), provisional
+
+    def _save_fills(self, trade_date: dt.date, fills: list[Fill]) -> None:
+        self._store(lambda: self.store.save_fills(trade_date, fills))
 
     def _reconcile(self, expected: dict[str, float], account: AccountSnapshot) -> None:
         try:

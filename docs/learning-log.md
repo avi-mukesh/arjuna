@@ -474,3 +474,28 @@ live account will need to.
 
 **Decision (ARJUNA_ENV):** `.env.example` now sets `ARJUNA_ENV=paper`, and Avi edits his own
 `.env` to match. The gate stays strict.
+
+## 2026-12-08: Implementation shortfall
+
+**Q1 (sign).** The backtest trades at the open. You buy VNQ: open $90.00, filled at $90.09. You
+sell UUP: open $28.00, filled at $28.03. How did each fill do against the open?
+
+*Avi:* The buy cost 10 bp; the sell gained about 11 bp.
+
+*Feedback:* Right. Whether a higher price is bad depends on the side: a buyer wants it low, a
+seller wants it high. So the shortfall is s × (fill − open) / open with s = +1 for a buy and −1
+for a sell: +0.09 / 90 = +10 bp (a cost), −0.03 / 28 = −10.7 bp (a gain).
+
+**Q2 (summing up).** Two fills: $1,000 at 30 bp and $50,000 at 2 bp. One number for the month?
+
+*Avi:* About 2.5 bp, weighting by dollar size.
+
+*Feedback:* Right: (1,000 × 30 + 50,000 × 2) / 51,000 = 2.5 bp. In dollars the small fill cost
+$3 and the big one $10, so the plain average of 16 bp would overstate the real cost six-fold.
+The weighted figure is simply dollars lost / dollars traded.
+
+**Then compare it with the backtest's own charge** for the same trades (VNQ: 1.0 spread + 1.5
+slippage + 2.0 post-open allowance = 4.5 bp). Realised above that, month after month, means
+the backtest's costs are too low. But it takes hundreds of fills to resolve a couple of bp
+(docs/concepts/implementation-shortfall.md), so a few months of paper can catch a big error,
+not fine-tune a small one.
