@@ -26,10 +26,10 @@ just slightly wrong. Hence `data/calendar.py` built on the real NYSE calendar.
 *Avi:* That sounds like look-ahead bias.
 
 *Feedback:* A good instinct, but mostly **no, for returns**. Ratio back-adjustment multiplies
-every price before an ex-dividend date by the same factor (1 − D/P). A return is a ratio of two
+every price before an ex-dividend date by the same factor $(1 - D/P)$. A return is a ratio of two
 prices, so the factor cancels for any window that doesn't straddle the ex-date. A window that
-does straddle it gets the *total* return (price change + dividend), which an investor at *t*
-really earned and could compute from information known at *t*. So return-based signals and vol
+does straddle it gets the *total* return (price change + dividend), which an investor at $t$
+really earned and could compute from information known at $t$. So return-based signals and vol
 from adjusted data don't leak the future.
 
 Where it **does** go wrong:
@@ -74,7 +74,7 @@ covers the usual case (dividends posted a day or two late).
 ## 2026-11-26: Phase 2 warm-up (EWMA vol, execution timing)
 
 **Q1. What happens to a rolling 60-day vol estimate on day 61 after a −12% crash day, and
-why does it matter when weights are target_vol / σ?**
+why does it matter when weights are $\sigma_{\text{target}} / \sigma$?**
 
 *Avi:* On day 61 the −12% drop leaves the window, so vol is suddenly smaller and a higher
 weight is assigned even though the market may still be uncertain.
@@ -83,7 +83,7 @@ weight is assigned even though the market may still be uncertain.
 the market, so positions jump and trading spikes that day. EWMA fades the crash day smoothly
 (half weight after one half-life, a quarter after two).
 
-**Q2. Weights are decided at the close of t and traded at the open of t+1. What does a
+**Q2. Weights are decided at the close of $t$ and traded at the open of $t+1$. What does a
 backtest assume if it applies the new weights to the close-to-close return?**
 
 *Avi (after a worked example):* Old weight 50%, new weight 100%, close(t) $100, open(t+1) $98,
@@ -107,20 +107,20 @@ what does −0.5 turn into? What does +0.5 say?**
 
 *Avi:* −1, 0 or 1. −0.5 means sell. +0.5 means the ETF has recently been trending up.
 
-*Feedback:* Partly right. Each lookback gives ±1, but the signal is their *average*: a sum of
-four ±1s is −4, −2, 0, 2 or 4, so the signal is one of **−1, −0.5, 0, +0.5, +1**. Long-only means
-any signal ≤ 0 gives weight 0: hold none. That is "sell" only if we currently hold some, and
+*Feedback:* Partly right. Each lookback gives $\pm 1$, but the signal is their *average*: a sum
+of four values of $\pm 1$ is $-4$, $-2$, $0$, $2$ or $4$, so the signal is one of
+**−1, −0.5, 0, +0.5, +1**. Long-only means any signal $s \le 0$ gives weight 0: hold none. That is "sell" only if we currently hold some, and
 never a short. +0.5 means 3 of 4 horizons are up and one is down, e.g. up over 3/6/12 months but
 down over the last month: an uptrend with a recent pullback, so a weaker signal than +1.
 
-**Q2. Why does `scaled` divide by σ·√(L/252)?**
+**Q2. Why does `scaled` divide by $\sigma \sqrt{L/252}$?**
 
-*Avi:* Dividing by vol adjusts for risk. σ is annualised, so √(L/252) converts it to the
-period L.
+*Avi:* Dividing by vol adjusts for risk. $\sigma$ is annualised, so $\sqrt{L/252}$ converts it to
+the period $L$.
 
-*Feedback:* Correct. σ·√(L/252) is the typical size of an L-day move, so the ratio counts
-standard deviations. +5% over 63 days is 1.67 sd for IEF (σ 6%) but 0.67 sd for GLD (σ 15%).
-√time scaling assumes independent daily returns.
+*Feedback:* Correct. $\sigma \sqrt{L/252}$ is the typical size of an $L$-day move, so the ratio
+counts standard deviations. +5% over 63 days is 1.67 sd for IEF ($\sigma$ 6%) but 0.67 sd for GLD
+($\sigma$ 15%). $\sqrt{\text{time}}$ scaling assumes independent daily returns.
 
 ## 2026-11-30: Data gaps
 
@@ -129,26 +129,33 @@ made the 252-day lookback NaN for 252 sessions, forcing the asset to weight 0 fo
 and in live trading would have sold the position after a vendor glitch. Spanning the gap with
 endpoint prices was rejected because a dividend on the missing day would be silently lost.
 
-**Decision (2026-11-30):** the scaled signal uses the *floored* vol, the same σ as sizing. The
+**Decision (2026-11-30):** the scaled signal uses the *floored* vol, the same $\sigma$ as sizing. The
 per-asset cap of 0.25 absorbs most of the difference; it only bites for moderate trends in TIP,
 IEF and UUP when their vol is below 5%. Not added as a sweep parameter, since every extra trial
 counts against the deflated Sharpe ratio.
 
 ## 2026-12-01: Volatility targeting
 
-**Q1. Each of 12 ETFs is sized to contribute 2.9% vol (10% / √12). What is portfolio vol if
-they are (a) uncorrelated, (b) perfectly correlated? Which does dividing by √N assume?**
+**Q1. Each of 12 ETFs is sized to contribute 2.9% vol (10% / $\sqrt{12}$). What is portfolio
+vol if they are (a) uncorrelated, (b) perfectly correlated? Which does dividing by $\sqrt{N}$
+assume?**
 
-*Avi:* (a) Variances add: √(12 × 2.9²) ≈ 10%. (b) With K_P = 0.5·K₁ + 0.5·K₂ and ρ = 1 the
-portfolio vol is still 2.9%. (c) √N assumes no correlation; the real portfolio is riskier because
-assets tend to be positively correlated.
+*Avi:* (a) Variances add: $\sqrt{12 \times 2.9^2} \approx 10$%. (b) With $K_P = 0.5 K_1 + 0.5 K_2$
+and $\rho = 1$ the portfolio vol is still 2.9%. (c) $\sqrt{N}$ assumes no correlation; the real
+portfolio is riskier because assets tend to be positively correlated.
 
 *Feedback:* (a) and (c) right. (b) mixed two setups: the 2.9% already includes the weight
-(w·σ = 2.9%), so positions *add* (K_P = X₁ + X₂), not average. With ρ = 1 vols add: 12 × 2.9% ≈
-35%. In general vol_P = 2.9% · √(N + N(N−1)ρ): 10% at ρ = 0, ≈ 21% at ρ = 0.3. On (c): stock/bond
-correlation was negative for most of 2000–2021, but correlations jump towards 1 in crises, and a
-long-only book has nothing to offset them. Hence the portfolio overlay: √N sets the *relative*
-sizes, the covariance overlay sets the *level*.
+($w \sigma$ = 2.9%), so positions *add* ($K_P = X_1 + X_2$), not average. With $\rho = 1$ vols
+add: 12 × 2.9% ≈ 35%. In general
+
+```math
+\sigma_P = 2.9\% \times \sqrt{N + N(N-1)\rho}
+```
+
+which is 10% at $\rho = 0$ and ≈ 21% at $\rho = 0.3$. On (c): stock/bond correlation was negative
+for most of 2000–2021, but correlations jump towards 1 in crises, and a long-only book has
+nothing to offset them. Hence the portfolio overlay: $\sqrt{N}$ sets the *relative* sizes, the
+covariance overlay sets the *level*.
 
 **Q2. Weights sum to 1.6, the cap is 1.0. Scale all down equally, or trim the biggest?**
 
@@ -163,13 +170,13 @@ estimate, accepted at the cost of slightly unequal risk.
 **Decision (2026-12-03):** the portfolio overlay scales weights both *up* and down, so the
 portfolio aims for the same risk every day, within the 0.25-per-asset and 1.0-gross caps. The
 alternative, scaling only down, would bet less when few trends are on. Example: 30 Jun 2022,
-only DBC and UUP long, forecast vol 3.1%, k = 3.18. Up and down gives DBC 0.177, UUP 0.25 (vol
+only DBC and UUP long, forecast vol 3.1%, $k = 3.18$. Up and down gives DBC 0.177, UUP 0.25 (vol
 4.8%). Down-only gives DBC 0.056, UUP 0.25 (vol 2.3%). Accepted cost: in such periods most of
 the risk sits in the few assets still trending, here mainly DBC.
 
 **Decision (2026-12-03, from code review):** the overlay's scale-*up* is capped at 2×
 (`sizing.max_overlay_scale`); scaling down stays unlimited. Uncapped, a lone held asset is sized
-to target_vol / σ whatever its signal, so a +0.05 and a +1 signal gave the same position (154
+to $\sigma_{\text{target}} / \sigma$ whatever its signal, so a +0.05 and a +1 signal gave the same position (154
 days since 2008). With the cap, 30 Jun 2022 becomes DBC 0.111 (not 0.177), UUP 0.25. ADR 0006
 records the whole sizing pipeline.
 
@@ -179,7 +186,7 @@ records the whole sizing pipeline.
 trade back to 0.50? (c) What does an engine that assumes weights sit at target every day get
 wrong?**
 
-*Avi:* (a) 0.55 / 1.05 = 0.524. (b) Sell 0.024 of SPY. (c) Not sure.
+*Avi:* (a) $0.55/1.05 = 0.524$. (b) Sell 0.024 of SPY. (c) Not sure.
 
 *Feedback:* (a) and (b) right. (c) Assuming weights stay at target means silently rebalancing
 *every day, for free*:
@@ -188,7 +195,7 @@ wrong?**
   sell in (b) is missed entirely.
 - **Returns:** a daily-rebalanced book trims winners every day. If SPY rises 1.92% a day for
   five days (+10% in total), holding 0.50 without trading makes +5.00%, but resetting to 0.50
-  daily makes (1 + 0.5 × 1.92%)⁵ − 1 = +4.90%. In trends drift helps; in choppy markets it
+  daily makes $(1 + 0.5 \times 0.0192)^5 - 1$ = +4.90%. In trends drift helps; in choppy markets it
   hurts. Either way the lazy engine is backtesting a different strategy from the one we trade.
 
 **Q2. Band 0.02. (a) IEF target 0.24 → 0.25 → 0.24 → 0.25, starting at 0.24: trades with and
@@ -203,20 +210,21 @@ again changes nothing. The fix is an exception to the band: **a target of exactl
 trades** (a full exit), however small the holding. Without it, a sold-out trend can leave
 up to 0.02 of NAV per asset stranded indefinitely.
 
-**Decision:** the engine trades an asset when |target − holding| > band, *or* when the target
-is 0 and the holding isn't (full exit).
+**Decision:** the engine trades an asset when $\lvert \text{target} - \text{holding} \rvert \gt \text{band}$,
+*or* when the target is 0 and the holding isn't (full exit).
 
 ## 2026-12-05: Performance metrics (Sharpe, drawdown, Sortino)
 
 **Q1. Strategy 5.3% return / 7.1% vol, SPY 10.6% / 19.7%. (a) Better return per unit risk?
-(b) Run the strategy at 2× (borrowing at 0%): return, vol, Sharpe? (c) Why √252 for Sharpe but
-252 for returns?**
+(b) Run the strategy at 2× (borrowing at 0%): return, vol, Sharpe? (c) Why $\sqrt{252}$ for
+Sharpe but 252 for returns?**
 
 *Avi:* (a) 0.75 vs 0.54: the strategy. (b) Return doubles, vol stays the same, Sharpe doubles.
 (c) Variances add, standard deviations don't.
 
 *Feedback:* (a) and (c) right: over a year means add (×252) and, for independent days,
-variances add (×252), so the std scales by √252 and Sharpe = √252·μ/σ. (b) Vol doubles too:
+variances add (×252), so the std scales by $\sqrt{252}$ and
+$\text{Sharpe} = \sqrt{252} \cdot \mu / \sigma$. (b) Vol doubles too:
 every daily move is twice as big. 2× gives ~10.6% return at 14.2% vol, so Sharpe is
 **unchanged**. That's why Sharpe is the fair comparison: leverage can't improve it. The 2× strategy
 roughly matches SPY's return with three-quarters of its risk (ignoring borrowing costs and the
@@ -236,9 +244,14 @@ deflated Sharpe ratio adjusts for skew and kurtosis.
 
 ## 2026-12-05: Reading the Phase 2 results (noise, turnover, skew)
 
-**Sharpe 0.76 vs 60/40's 0.73 is noise.** The standard error of an annual Sharpe over T years is
-about √((1 + SR²/2) / T) (Lo, 2002). With SR = 0.76 and T = 18.9 that's ≈ 0.26, so a rough 95%
-range is 0.24 to 1.28. A gap of 0.03 is far inside it. What *is* structural is the drawdown
+**Sharpe 0.76 vs 60/40's 0.73 is noise.** The standard error of an annual Sharpe over $T$ years
+is about (Lo, 2002)
+
+```math
+\operatorname{SE}(\mathrm{SR}) \approx \sqrt{\frac{1 + \mathrm{SR}^2 / 2}{T}}
+```
+
+With $\mathrm{SR} = 0.76$ and $T = 18.9$ that's ≈ 0.26, so a rough 95% range is 0.24 to 1.28. A gap of 0.03 is far inside it. What *is* structural is the drawdown
 (−11.8% vs −31.8%) and the low correlation to SPY (0.26).
 
 **Turnover 13.9× NAV a year costs 0.65% a year.** Turnover is buys plus sells per year as a
@@ -262,9 +275,10 @@ still less negative than SPY's (−0.55).
 **Q1.** A strategy with no edge; each backtest's Sharpe is noise with standard error 0.23. (a)
 What Sharpe would the best of 20 configs show? (b) What does that mean for our 0.76?
 
-*Avi:* (a) 1.9 × 0.23 ≈ 0.44. (b) 0.76 is significant: enough evidence that Sharpe > 0.
+*Avi:* (a) $1.9 \times 0.23 \approx 0.44$. (b) 0.76 is significant: enough evidence that
+Sharpe $\gt 0$.
 
-*Feedback:* (a) Right. (b) Right *for N = 1*: 0.76 / 0.23 ≈ 3.3 standard errors. But the bar
+*Feedback:* (a) Right. (b) Right, but only for $N = 1$: $0.76/0.23 \approx 3.3$ standard errors. But the bar
 rises with the number of configs tried: best of 200 ≈ 0.63, best of 1,000 ≈ 0.74. Fat tails and
 negative skew also widen the noise beyond 0.23. And beating 0 isn't the useful test; beating
 60/40 (0.73) is, and 0.03 is noise.
@@ -282,7 +296,7 @@ be lucky; only out-of-sample tests and the deflated Sharpe ratio address that.
 only cuts turnover from 15× to 9× NAV, so most trades are bigger than any band we'd use: the
 targets themselves jump. Suspect the `sign` signal's 0.25 steps; test `signal_type` next.
 
-**`sign` vs `scaled` (2 points, ledger N now 26):** `scaled` cuts turnover from 13.9× to 9.9×
+**`sign` vs `scaled` (2 points, ledger $N$ now 26):** `scaled` cuts turnover from 13.9× to 9.9×
 and cost drag from 0.65% to 0.46%, but its gross Sharpe falls from 0.84 to 0.73, so net Sharpe
 falls from 0.76 to 0.67. The signal steps explain part of the turnover; the overlay and weekly
 rebalancing explain the rest. Keep `sign`: cutting turnover here costs more than it saves.
@@ -303,14 +317,14 @@ strategy simply does worse later, so compare with the un-tuned base config too.
 **Q2.** Anchored vs rolling 5-year window. (a) Which reacts faster? (b) Standard error of a
 5-year Sharpe?
 
-*Avi:* (a) Rolling, since only recent years count. (b) 0.23 × √(19/5) ≈ 0.46.
+*Avi:* (a) Rolling, since only recent years count. (b) $0.23 \times \sqrt{19/5} \approx 0.46$.
 
 *Feedback:* Both right. So a 5-year window can't tell 0.76 from 0.79 (a 15th of a standard
 error).
 
 **Result (2013 to 2026 OOS):** anchored 0.79, rolling 0.80, never-tuned base 0.78; OOS/IS 0.98
 and 1.00. Your prediction held. Rolling switched 5 times with IS Sharpes from 0.39 to 1.09,
-the ±0.46 noise in action. Tuning adds nothing measurable: the defaults are fine.
+the $\pm 0.46$ noise in action. Tuning adds nothing measurable: the defaults are fine.
 
 ## 2026-12-05: Deflated Sharpe ratio
 
@@ -323,15 +337,16 @@ the ±0.46 noise in action. Tuning adds nothing measurable: the defaults are fin
 strategy B (+1% a month, 1% monthly chance of −30%) has a 55% chance of a crash-free 5-year
 backtest. With fat tails, one event in or out changes everything, so the estimate is noisier.
 
-**Q2.** Our 28 trials are near-copies. (a) Does N = 28 over- or under-state the searching?
+**Q2.** Our 28 trials are near-copies. (a) Does $N = 28$ over- or under-state the searching?
 
 *Avi:* Overstates it: the real number of independent tries is nearer a handful.
 
-*Feedback:* Right. The formula notices near-copies through s, the spread of Sharpe across trials
-(0.037 for ours): searching can only add about 2 × 0.037 ≈ 0.07 to the best result. The separate
-question "is one backtest's 0.76 just noise?" is handled by √(T − 1) in the PSR.
+*Feedback:* Right. The formula notices near-copies through $s$, the spread of Sharpe across
+trials (0.037 for ours): searching can only add about $2 \times 0.037 \approx 0.07$ to the best
+result. The separate question "is one backtest's 0.76 just noise?" is handled by $\sqrt{T - 1}$
+in the PSR.
 
-**Result:** SR\* = 0.08, DSR = 99.8%. The edge over zero is very likely real, but against 60/40's
+**Result:** $\mathrm{SR}^\ast = 0.08$, DSR = 99.8%. The edge over zero is very likely real, but against 60/40's
 0.73 the PSR is only 55%: the case for the strategy is diversification, not a higher Sharpe.
 
 ## 2026-12-05: Short selling
@@ -360,8 +375,8 @@ NAV $100,000, band 0.02 for both questions.
 
 *Avi:* No, because the gap is exactly 0.02.
 
-*Feedback:* Right on paper: the rule trades only when |target − held| is *more than* the band,
-and 0.20 − 0.18 = 0.02 is not. In code it's different: in floating point `0.20 - 0.18` is
+*Feedback:* Right on paper: the rule trades only when $\lvert \text{target} - \text{held} \rvert$
+is *more than* the band, and $0.20 - 0.18 = 0.02$ is not. In code it's different: in floating point `0.20 - 0.18` is
 `0.020000000000000018`, which *is* more than 0.02, so the engine would trade (buy $2,000, all
 the way to the target, not just to the band's edge). An exact tie is decided by rounding noise.
 That doesn't matter for money, since live weights come from prices and are almost never
@@ -483,14 +498,14 @@ sell UUP: open $28.00, filled at $28.03. How did each fill do against the open?
 *Avi:* The buy cost 10 bp; the sell gained about 11 bp.
 
 *Feedback:* Right. Whether a higher price is bad depends on the side: a buyer wants it low, a
-seller wants it high. So the shortfall is s × (fill − open) / open with s = +1 for a buy and −1
-for a sell: +0.09 / 90 = +10 bp (a cost), −0.03 / 28 = −10.7 bp (a gain).
+seller wants it high. So the shortfall is $s \times (\text{fill} - \text{open}) / \text{open}$ with
+$s = +1$ for a buy and $-1$ for a sell: $+0.09/90$ = +10 bp (a cost), $-0.03/28$ = −10.7 bp (a gain).
 
 **Q2 (summing up).** Two fills: $1,000 at 30 bp and $50,000 at 2 bp. One number for the month?
 
 *Avi:* About 2.5 bp, weighting by dollar size.
 
-*Feedback:* Right: (1,000 × 30 + 50,000 × 2) / 51,000 = 2.5 bp. In dollars the small fill cost
+*Feedback:* Right: $(1{,}000 \times 30 + 50{,}000 \times 2) / 51{,}000 \approx 2.5$ bp. In dollars the small fill cost
 $3 and the big one $10, so the plain average of 16 bp would overstate the real cost six-fold.
 The weighted figure is simply dollars lost / dollars traded.
 

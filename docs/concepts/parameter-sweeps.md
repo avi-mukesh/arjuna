@@ -27,13 +27,14 @@ goes in the trial ledger, and why Phase 3 adds walk-forward and the deflated Sha
   | A Sharpe | 0.70 | 0.72 | **0.74** | 0.73 | 0.72 |
   | B Sharpe | 0.55 | 0.58 | **0.95** | 0.57 | 0.54 |
 
-  At 0.03: A's neighbourhood is (0.72 + 0.74 + 0.73)/3 = **0.73**, close to its own 0.74.
-  B's is (0.58 + 0.95 + 0.57)/3 = **0.70**, far below its own 0.95. The gap is the warning.
+  At 0.03: A's neighbourhood is $(0.72 + 0.74 + 0.73)/3$ = **0.73**, close to its own 0.74.
+  B's is $(0.58 + 0.95 + 0.57)/3$ = **0.70**, far below its own 0.95. The gap is the warning.
 - **Selection bias:** if a strategy has no edge and each backtest's Sharpe is noise with standard
-  error σ ≈ 0.23 (19 years), the best of N *independent* tries is typically z_N · σ above
-  zero, where z_N is the expected largest of N standard normal draws: z_20 ≈ 1.9 → 0.44,
-  z_200 ≈ 2.7 → 0.63, z_1000 ≈ 3.2 → 0.74. For large N, z_N grows like √(2 ln N): slowly, but
-  without limit.
+  error $\sigma \approx 0.23$ (19 years), the best of $N$ *independent* tries is typically
+  $z_N \sigma$ above zero, where $z_N = \mathbb{E}\left[\max(Z_1, \dots, Z_N)\right]$ is the
+  expected largest of $N$ standard normal draws: $z_{20} \approx 1.9$ → 0.44,
+  $z_{200} \approx 2.7$ → 0.63, $z_{1000} \approx 3.2$ → 0.74. For large $N$, $z_N$ grows like
+  $\sqrt{2 \ln N}$: slowly, but without limit.
 
 ## Real data: band × vol half-life (2008 to 2026, 25 backtests, net of costs)
 
@@ -55,7 +56,7 @@ goes in the trial ledger, and why Phase 3 adds walk-forward and the deflated Sha
   the half-life hardly matters (14.7× to 15.3×). So most trades are *bigger than 0.08*: the
   targets themselves jump. The likely cause is the `sign` signal, which moves in steps of 0.25
   whenever one of its four lookbacks flips. That points at `signal.signal_type` next, not the band.
-- These 25 points raised the ledger's N from 1 to 25. Because they are highly correlated
+- These 25 points raised the ledger's $N$ from 1 to 25. Because they are highly correlated
   (neighbouring settings give nearly the same returns), the *effective* number of independent
   trials is much smaller. The deflated Sharpe ratio has to account for both.
 

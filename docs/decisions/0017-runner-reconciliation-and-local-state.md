@@ -42,7 +42,8 @@ never fix by trading).
   rerun can't apply a batch twice.
 - **Unfinished batches** (today's) count provisionally, for that comparison only.
 - **Reconciliation** (`live/reconcile.py`, `docs/concepts/reconciliation.md`):
-  - For each symbol, the gap is |broker shares − expected shares| × price / NAV. Any gap above
+  - For each symbol, the gap is
+    $\lvert \text{broker shares} - \text{expected shares} \rvert \times \text{price} / \text{NAV}$. Any gap above
     `risk.reconcile_tolerance` halts, and nothing is traded.
   - A position the record has but the broker lacks is always a mismatch.
   - Shares are compared, not weights, so a deposit or withdrawal is not a mismatch.
@@ -99,9 +100,9 @@ Order ids are `{env}-{trade date}-{symbol}` (ADR 0016), so a retry builds the sa
 - **Unexpected errors:** an error the runner doesn't expect (a bug) raises with a traceback
   rather than alerting. Phase 5 must alarm on a failed run, not only on alerts.
 - **Plan-job timing (Phase 5):** `data update` fetches bars up to the session before today, so a
-  plan job in the UK evening (just after the US close) lacks bar *t*. Tiingo's end-of-day
+  plan job in the UK evening (just after the US close) lacks bar $t$. Tiingo's end-of-day
   prices may not be final then either. The runner halts on stale data rather than plan on old
-  prices. **Run the plan job in the early morning of t+1, before the open.**
+  prices. **Run the plan job in the early morning of $t+1$, before the open.**
   - Locally, use `--as-of` for a dry run on the latest cached session.
 - **Positions outside the universe:** a symbol held at the broker but outside the universe has
   no target. If the record expects it, planning errors and halts ("held symbols with no

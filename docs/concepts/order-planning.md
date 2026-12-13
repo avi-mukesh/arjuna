@@ -8,27 +8,30 @@ order (dollars, or shares for a full exit). Then the pre-trade checks either pas
 or halt it.
 
 ## The steps
-Notation: NAV N, held weight w_i (market value / N), target g_i, band b, turnover limit L.
+Notation: NAV $N$, held weight $w_i$ (market value / $N$), target $g_i$, band $b$, turnover
+limit $L$.
 
-1. **Choose, at the decision close:** trade asset i if |g_i − w_i| > b, or if g_i = 0 and
-   w_i ≠ 0 (a full exit always trades).
-   *Worked (learning log Q1):* $18,000 of SPY in $100,000 is w = 0.18. With target 0.20 and band
-   0.02 the gap equals the band, so on paper nothing trades. In floats 0.20 − 0.18 is
+1. **Choose, at the decision close:** trade asset $i$ if $\lvert g_i - w_i \rvert \gt b$, or if
+   $g_i = 0$ and $w_i \ne 0$ (a full exit always trades).
+   *Worked (learning log Q1):* $18,000 of SPY in $100,000 is a weight of 0.18. With target 0.20
+   and band 0.02 the gap equals the band, so on paper nothing trades. In floats 0.20 − 0.18 is
    0.020000000000000018, so the code trades. The backtest and the planner call the same
    function (`portfolio/rebalance.py`), so they agree either way.
-2. **Size, after the next open,** from the account as it is then: Δ_i = g_i − w_i for each
+2. **Size, after the next open,** from the account as it is then: $\Delta_i = g_i - w_i$ for each
    chosen asset.
-3. **Fit the buys into the cash:** with H invested, S sold and B bought (as fractions of NAV),
-   every buy is multiplied by f_b = min(1, (max_gross − H + S) / B).
-4. **Fit the turnover limit (ADR 0014):** if T = Σ|Δ_i| > L, every trade is multiplied by f = L / T.
-   *Worked:* from cash, targets 0.4, 0.3 and 0.2 give T = 0.9. With L = 0.5, f = 0.556, so the
-   buys are $22,222.22, $16,666.66 and $11,111.11. The rest follows at the next rebalance.
+3. **Fit the buys into the cash:** with $H$ invested, $S$ sold and $B$ bought (as fractions of
+   NAV), every buy is multiplied by $f_b = \min\left(1,\ (\text{max gross} - H + S) / B\right)$.
+4. **Fit the turnover limit (ADR 0014):** if $T = \sum_i \lvert \Delta_i \rvert \gt L$, every trade
+   is multiplied by $f = L / T$.
+   *Worked:* from cash, targets 0.4, 0.3 and 0.2 give $T = 0.9$. With $L = 0.5$, $f = 0.556$, so
+   the buys are $22,222.22, $16,666.66 and $11,111.11. The rest follows at the next rebalance.
    The backtest applies the same rule. On 2008 to 2026 it scaled 144 of 898 rebalances (median
-   f = 0.80), and the Sharpe went from 0.758 to 0.761: the delay costs about what the trades it
+   $f = 0.80$), and the Sharpe went from 0.758 to 0.761: the delay costs about what the trades it
    avoids would have cost.
-5. **Word the orders:** a full exit sells f × the shares held (never a dollar amount; see
-   below); every other trade is |Δ_i| × N in dollars, rounded *down* to whole cents. Orders
-   under $1 are dropped, and sells go first so their cash is there for the buys.
+5. **Word the orders:** a full exit sells $f \times$ the shares held (never a dollar amount; see
+   below); every other trade is $\lvert \Delta_i \rvert \times N$ in dollars, rounded *down* to
+   whole cents. Orders under $1 are dropped, and sells go first so their cash is there for the
+   buys.
 6. **Check:** any order above `max_order_notional` (except an exit: it can only sell what's
    held), a symbol outside the whitelist, a sell of
    something not held or of more than is held (in shares or in dollars), turnover or gross exposure above the limits, or a plan sized for a

@@ -22,8 +22,8 @@ Options considered:
   catch only very large errors.
 
 ## Decision
-**(B).** If a rebalance's planned turnover T (the sum of |order notional| / NAV) is above
-`max_daily_turnover` L, every order in it is multiplied by the same factor f = L / T. The
+**(B).** If a rebalance's planned turnover $T = \sum \lvert \text{order notional} \rvert / \text{NAV}$
+is above `max_daily_turnover` $L$, every order in it is multiplied by the same factor $f = L / T$. The
 part not traded happens at later rebalances, because the band compares the new targets with
 what is actually held.
 
@@ -43,7 +43,7 @@ reconciliation. The initial deployment from cash keeps its own cap (ADR 0002).
   rebalance from cash, which ADR 0002 exempts from the normal turnover cap. The backtest models a
   halt by skipping that rebalance.
 - **Full exits are scaled like every other order but stay share counts:** a scaled exit sells
-  f × the shares held, so it can never oversell, and the rest goes at the next rebalance (a
+  $f \times$ the shares held, so it can never oversell, and the rest goes at the next rebalance (a
   full exit always trades).
 
 ## Settled in slice 2b (2026-12-06)

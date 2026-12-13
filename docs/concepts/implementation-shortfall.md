@@ -12,9 +12,11 @@ backtest's cost assumptions honest?** If real fills cost more than the backtest 
 backtest Sharpe ratio was too high.
 
 ## The formula
-For one fill, with s = +1 for a buy and −1 for a sell:
+For one fill, with $s = +1$ for a buy and $s = -1$ for a sell:
 
-    shortfall_bps = s × (fill price − open) / open × 10,000
+```math
+\text{shortfall (bp)} = s \times \frac{\text{fill price} - \text{open}}{\text{open}} \times 10\,000
+```
 
 Positive means it cost money: a buy above the open, or a sell below it.
 
@@ -25,12 +27,21 @@ Positive means it cost money: a buy above the open, or a sell below it.
 
 Across fills, weight each by its dollar size at the open:
 
-    realised_bps = Σ s × (fill − open) × shares  /  Σ open × shares  × 10,000
-                 = dollars lost against the open / dollars traded × 10,000
+```math
+\begin{aligned}
+\text{realised (bp)} &= \frac{\sum s \times (\text{fill} - \text{open}) \times \text{shares}}{\sum \text{open} \times \text{shares}} \times 10\,000
+\\ &= \frac{\text{dollars lost against the open}}{\text{dollars traded}} \times 10\,000
+\end{aligned}
+```
 
 *Worked:* a $1,000 fill at 30 bp and a $50,000 fill at 2 bp give
-(1,000 × 30 + 50,000 × 2) / 51,000 = **2.5 bp**, not the plain average of 16. It's the
-dollars that matter: the small fill cost $3, the big one $10.
+
+```math
+\frac{1{,}000 \times 30 + 50{,}000 \times 2}{51{,}000} \approx 2.5 \text{ bp},
+```
+
+not the plain average of 16. It's the dollars that matter: the small fill cost $3, the big one
+$10.
 
 Compare this with what the backtest charges, weighted the same way. For VNQ the backtest
 charges 1.0 (half spread) + 1.5 (slippage) + 2.0 (post-open allowance) = 4.5 bp. In
@@ -38,7 +49,7 @@ charges 1.0 (half spread) + 1.5 (slippage) + 2.0 (post-open allowance) = 4.5 bp.
 
 ## Assumptions
 - **The open is the right yardstick.** The textbook definition (Perold, below) measures against
-  the *decision* price, the close of day t. The backtest already includes the overnight move
+  the *decision* price, the close of day $t$. The backtest already includes the overnight move
   from the close to the next open, so here only the part the backtest *doesn't* model is
   measured: from the open to the fill.
 - **Raw prices on both sides.** Fills and the cached open are both unadjusted for dividends and
@@ -49,9 +60,9 @@ charges 1.0 (half spread) + 1.5 (slippage) + 2.0 (post-open allowance) = 4.5 bp.
 ## How it breaks
 - **Noise swamps the signal with few fills.** The price moves in the first minutes after the
   open by much more than the costs being measured. Suppose each fill's shortfall has a standard
-  deviation of 20 bp. The average of n fills then has a standard error of 20 / √n. To tell a
-  2 bp gap from zero at about two standard errors you need 20 / √n ≈ 1, so n ≈ 400 fills: at
-  2 to 4 fills a week, that's years. A few months of paper trading can catch a large error (10
+  deviation of 20 bp. The average of $n$ fills then has a standard error of $20/\sqrt{n}$ bp.
+  To tell a 2 bp gap from zero at about two standard errors you need $20/\sqrt{n} \approx 1$,
+  so $n \approx 400$ fills: at 2 to 4 fills a week, that's years. A few months of paper trading can catch a large error (10
   bp or more), not fine-tune 2 bp.
 - **Different data sources.** The open comes from Tiingo, the fills from Alpaca. If they
   disagree about the open (ADR 0004), that disagreement shows up as shortfall.

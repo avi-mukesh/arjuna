@@ -18,7 +18,7 @@ the first thing that runs backtests from the command line, so it needs the ledge
   worst drawdown, crisis windows, rolling 1-year Sharpe and the monthly table.
 - **Trial ledger:** `research/trial_ledger.py`, one JSON object per line in
   `data/trial_ledger.jsonl` (local, gitignored, like the cache). Each line has the run id, config
-  hash, dates, n, Sharpe, skew and excess kurtosis. N for the deflated Sharpe ratio = distinct
+  hash, dates, $n$, Sharpe, skew and excess kurtosis. $N$ for the deflated Sharpe ratio = distinct
   config hashes. Append-only; there is deliberately no `--no-ledger` flag.
 - **Panel range:** `arjuna backtest` builds the panel from each symbol's earliest cached bar (for
   warm-up) to `backtest.end` or the latest bar; any gap halts (ADR 0005).

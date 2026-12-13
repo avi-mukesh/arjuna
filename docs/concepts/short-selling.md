@@ -17,15 +17,17 @@ and bonds for much of 2008 to 2020 — investors are paid a premium to hold them
 brief dips get run over when the trend resumes (a *whipsaw*).
 
 ## Formulas
-- A short is a negative weight w < 0. The same daily return formulas apply, so the P&L is
-  w × r: a +10% day on w = −0.5 costs 5% of NAV.
+- A short is a negative weight $w \lt 0$. The same daily return formulas apply, so the P&L is
+  $w \times r$: a +10% day on $w = -0.5$ costs 5% of NAV.
 - **Dividends:** the lender still gets them, so the short pays them. The total-return formula
-  already does this: (open + dividend)/previous close − 1, times a negative weight.
+  already does this: $(O_t + D_t)/C_{t-1} - 1$ (open plus dividend over the previous close),
+  times a negative weight.
   Worked: short 0.2 of $100,000 at $100; a $0.30 dividend is +0.3%, × −0.2 = −0.06% = −$60.
 - **Borrow fee:** an annual rate on the value borrowed, charged each session:
-  fee = short value × borrow_fee / 252. At 0.5% a year on an average 0.27 of NAV short, that's
-  ≈ 0.14% of NAV a year. At 3% (hard to borrow) it would be ≈ 0.8%.
-- **Gross vs net:** gross exposure = Σ|w| (longs plus shorts), net = Σw (longs minus shorts).
+  $\text{fee} = \text{short value} \times \text{borrow fee} / 252$. At 0.5% a year on an average
+  0.27 of NAV short, that's ≈ 0.14% of NAV a year. At 3% (hard to borrow) it would be ≈ 0.8%.
+- **Gross vs net:** gross exposure $= \sum_i \lvert w_i \rvert$ (longs plus shorts), net
+  $= \sum_i w_i$ (longs minus shorts).
   Arjuna caps *gross* at 1.0, so shorts don't add leverage: every unit short is a unit not long.
 
 ## Real data (2008 to 2026, same config except `allow_short`, net of all costs)
@@ -74,7 +76,7 @@ real difference. Long/short is better *insurance*; long/flat is the better *stan
 - Short sale proceeds earn 0%, like all cash (retail brokers rarely pay a short rebate).
 - One borrow fee for every ETF (0.5% a year); all ten are liquid and usually easy to borrow, but
   rates can jump and shares can be recalled, which the backtest doesn't model.
-- Margin: gross ≤ 1.0 is far inside typical margin requirements (US Reg T asks for 150% of a
+- Margin: gross $\le 1.0$ is far inside typical margin requirements (US Reg T asks for 150% of a
   short's value at the start: the proceeds plus 50% of your own money), so margin calls aren't
   modelled.
 - The same signal, sizing and costs as long/flat. A long/short version might deserve its own

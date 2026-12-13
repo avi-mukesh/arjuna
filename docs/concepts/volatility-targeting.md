@@ -11,45 +11,65 @@ so it would swing about the same amount, and the whole book is scaled to a chose
 (10%). As vol rises in a crisis, positions shrink automatically; as markets calm, they grow.
 
 ## Formula
-At each session t, with s_i the signal and σ_i the floored annualised EWMA vol:
+At each session $t$, with $s_i$ the signal, $\sigma_i$ the floored annualised EWMA vol, $N_t$ the
+number of assets that have a signal at $t$, and $\sigma_{\text{target}}$ the target vol
+(`sizing.target_vol`):
 
-1. **Equal risk per asset:** w_i = s_i · (target_vol / √N_t) / σ_i, with N_t the number of assets
-   that have a signal at t. Each full-signal position then has vol w_i·σ_i = target_vol/√N_t.
-2. **Portfolio overlay:** with x_i = w_i·σ_i and ρ the EWMA correlation matrix,
-   σ_p = √(xᵀρx). Multiply every weight by k = min(target_vol / σ_p, 2): down without limit, up
-   at most 2× (`sizing.max_overlay_scale`).
-3. **Constraints:** long-only (applied to the signal *before* step 2, so the overlay measures
-   the positions actually held), cap each |w_i| at 0.25, then if Σ|w_i| > 1.0 scale the whole row
-   down proportionally.
+**1. Equal risk per asset.**
 
-**Why √N, worked:** 12 positions at 2.9% vol each. With N positions of equal risk a and the same
-pairwise correlation ρ, σ_p = a·√(N + N(N−1)ρ):
+```math
+w_i = s_i \cdot \frac{\sigma_{\text{target}} / \sqrt{N_t}}{\sigma_i}
+```
 
-| ρ | σ_p |
+Each full-signal position then has vol $w_i \sigma_i = \sigma_{\text{target}} / \sqrt{N_t}$.
+
+**2. Portfolio overlay.** With $x_i = w_i \sigma_i$ and $\rho$ the EWMA correlation matrix,
+multiply every weight by
+
+```math
+k = \min\left(\frac{\sigma_{\text{target}}}{\sigma_p},\ 2\right), \qquad \sigma_p = \sqrt{x^\top \rho\, x}
+```
+
+Down without limit, up at most 2× (`sizing.max_overlay_scale`).
+
+**3. Constraints.** Long-only (applied to the signal *before* step 2, so the overlay measures
+the positions actually held), cap each $\lvert w_i \rvert$ at 0.25, then if
+$\sum_i \lvert w_i \rvert \gt 1.0$ scale the whole row down proportionally.
+
+**Why $\sqrt{N}$, worked:** 12 positions at 2.9% vol each. With $N$ positions of equal risk $a$
+and the same pairwise correlation $\rho$,
+
+```math
+\sigma_p = a \sqrt{N + N(N-1)\rho}
+```
+
+| $\rho$ | $\sigma_p$ |
 |---|---|
-| 0 | 2.9% × √12 = 10% (√N is exactly right) |
+| 0 | 2.9% × $\sqrt{12}$ = 10% ($\sqrt{N}$ is exactly right) |
 | 0.3 | ≈ 21% |
 | 1 | 12 × 2.9% ≈ 35% (vols add) |
 
-The N(N−1) = 132 pairs swamp the 12 own variances, so even mild correlation matters. Step 1
+The $N(N-1) = 132$ pairs swamp the 12 own variances, so even mild correlation matters. Step 1
 fixes *relative* sizes; step 2 fixes the *level* using the real correlations.
 
-**Worked example** (target 10%, N = 4, uncorrelated): IEF s=1 σ=5% → 1.0; TLT s=1 σ=10% → 0.5;
-SPY s=−1 → 0 (long-only); DBC s=0.5 σ=25% → 0.1. Risk 5% + 5% + 2.5%, σ_p = √(25+25+6.25) =
-7.5%, so the overlay multiplies by 4/3. Caps: IEF 1.33 → 0.25, TLT 0.67 → 0.25, DBC 0.13 stays.
+**Worked example** (target 10%, $N = 4$, uncorrelated): IEF ($s = 1$, $\sigma$ = 5%) → 1.0;
+TLT ($s = 1$, $\sigma$ = 10%) → 0.5; SPY ($s = -1$) → 0 (long-only); DBC ($s = 0.5$, $\sigma$ = 25%)
+→ 0.1. Risk 5% + 5% + 2.5%, so $\sigma_p = \sqrt{25 + 25 + 6.25} = 7.5$% and the overlay
+multiplies by $k = 4/3$. Caps: IEF 1.33 → 0.25, TLT 0.67 → 0.25, DBC 0.13 stays.
 Gross 0.63, so no leverage scaling. (This is `test_size_positions_long_only_overlay_then_caps`.)
 
-**Covariance = D ρ D:** correlations come from a zero-mean EWMA (same half-life as vol); the
-vols are the *floored* ones (PLAN.md §1, one σ everywhere). With unfloored vols this equals the
-EWMA covariance exactly (tested: xᵀΣx equals the EWMA of the squared portfolio return).
+**Covariance $\Sigma = D \rho D$:** correlations come from a zero-mean EWMA (same half-life as
+vol); the vols on the diagonal of $D$ are the *floored* ones (PLAN.md §1, one $\sigma$
+everywhere). With unfloored vols this equals the EWMA covariance exactly (tested: $w^\top \Sigma w$
+equals the EWMA of the squared portfolio return).
 Each pair is estimated on the days both assets traded, so around listing dates a day's matrix
-could be internally inconsistent (not positive semi-definite, e.g. A with B +0.9, B with C +0.9,
-A with C −0.9). Such a day is repaired by clipping negative eigenvalues; on the real data no day
-needs it (smallest eigenvalue 0.005).
+could be internally inconsistent (not positive semi-definite, e.g. $\rho_{AB} = \rho_{BC} = 0.9$
+but $\rho_{AC} = -0.9$). Such a day is repaired by clipping negative eigenvalues; on the real data
+no day needs it (smallest eigenvalue 0.005).
 
 **Why cap the scale-up at 2×:** with one asset held, an uncapped overlay sizes it to
-target_vol / σ whatever its signal, so +0.05 and +1 become the same position (154 days since
-2008). Capping k keeps a weak signal small. Scaling *down* is never capped: too much risk is
+$\sigma_{\text{target}} / \sigma$ whatever its signal, so +0.05 and +1 become the same position
+(154 days since 2008). Capping $k$ keeps a weak signal small. Scaling *down* is never capped: too much risk is
 always cut.
 
 **Why the gross cap scales proportionally:** the largest weights are the *quietest* assets.
@@ -58,14 +78,14 @@ The per-asset cap does trim the biggest on purpose: it's a guard against trustin
 vol estimate.
 
 ## Real data (Tiingo, 12 ETFs, 2008 onwards, sign signal)
-- Overlay factor k (before the 2× cap): median 1.03, 5–95% range 0.59–3.37. It would scale
+- Overlay factor $k$ (before the 2× cap): median 1.03, 5–95% range 0.59–3.37. It would scale
   *up* on 52% of days, mostly when few assets are held; the 2× cap binds on 15%.
 - The limits bind more often than not: an asset hits the 0.25 cap on 79% of days (the quiet
   ones: TIP, IEF, UUP), and the 1.0 gross cap binds on 55%.
 - So the final ex-ante vol is usually *below* target: median 7.7%, 5–95% range 3.9–10%. With no
   leverage and a 0.25 cap, a low-vol book can't reach 10%.
 - Oct 2008: IEF 0.25, TLT 0.19, UUP 0.25 (vol 5.9%). Mar 2020: bonds, gold, dollar (8.6%).
-  Jun 2022 (k would be 3.2, capped at 2): DBC 0.11, UUP 0.25, the rest cash (3.3%).
+  Jun 2022 ($k$ would be 3.2, capped at 2): DBC 0.11, UUP 0.25, the rest cash (3.3%).
   17 Jun 2008: DBC alone, 0.23.
 
 ## Assumptions

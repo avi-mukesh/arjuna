@@ -15,15 +15,17 @@ far the overlay may scale. Each changes the weights. Concept: docs/concepts/vola
 
 1. **Long-only on the signal** (if `allow_short: false`), *before* sizing, so the overlay
    measures the risk of the positions actually held.
-2. **Equal risk:** w_i = s_i · (target_vol / √N_t) / σ_i. N_t is the number of assets with a
-   signal at t, so late listings join when they get one. Assets zeroed by long-only still count.
-3. **Overlay:** k = min(target_vol / σ_p, `max_overlay_scale`), σ_p = √(xᵀρx), x_i = w_i·σ_i.
+2. **Equal risk:** $w_i = s_i \cdot (\sigma_{\text{target}} / \sqrt{N_t}) / \sigma_i$, with
+   $\sigma_{\text{target}}$ = `target_vol`. $N_t$ is the number of assets with a signal at $t$, so
+   late listings join when they get one. Assets zeroed by long-only still count.
+3. **Overlay:** $k = \min(\sigma_{\text{target}} / \sigma_p,\ k_{\max})$ with $k_{\max}$ =
+   `max_overlay_scale`, $\sigma_p = \sqrt{x^\top \rho x}$ and $x_i = w_i \sigma_i$.
    Down without limit, up at most 2× by default.
 4. **Per-asset cap**, then **gross cap** (whole row scaled proportionally, keeping the risk
    balance between assets).
 
-Covariance = D·ρ·D: ρ is a zero-mean EWMA correlation with `vol.halflife`, D the *floored* vols
-(one σ everywhere, PLAN.md §1). Each pair uses only days where both assets traded; if a day's
+Covariance $\Sigma = D \rho D$: $\rho$ is a zero-mean EWMA correlation with `vol.halflife`, $D$
+the diagonal matrix of *floored* vols (one $\sigma$ everywhere, PLAN.md §1). Each pair uses only days where both assets traded; if a day's
 matrix is not positive semi-definite, its negative eigenvalues are clipped and it is rescaled to a
 unit diagonal (`correlation.repair_psd`).
 

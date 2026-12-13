@@ -35,13 +35,13 @@ The full spec and phased roadmap are in `docs/PLAN.md`. Read it before starting 
 target_weights = strategy.target_weights(history_up_to_t, current_weights, config)
 ```
 
-- Strategies are **pure functions** of the data available at time *t*. They do no I/O and make no broker calls.
+- Strategies are **pure functions** of the data available at time $t$. They do no I/O and make no broker calls.
 - The same strategy code runs in `backtest`, `paper` and `live`. Only the `DataProvider` and `Broker` implementations change.
 - `execution/order_planner.py` turns target weights into orders, applying the no-trade band, lot rounding and the min-notional rule.
-- **Timing convention:** signals are computed on the close of day *t*. Orders execute at the open of *t+1*. When paper/live, they are notional market orders (`time_in_force=day`, fractional) sent a few minutes after the open (ADR 0003). The backtest fills at the open of *t+1* plus extra slippage for that gap, and must model exactly this.
+- **Timing convention:** signals are computed on the close of day $t$. Orders execute at the open of $t+1$. When paper/live, they are notional market orders (`time_in_force=day`, fractional) sent a few minutes after the open (ADR 0003). The backtest fills at the open of $t+1$ plus extra slippage for that gap, and must model exactly this.
 
 ### Look-ahead bias is the #1 bug to prevent
-- `tests/test_no_lookahead.py`: perturb or shuffle all data after *t* and assert that signals and weights at *t* don't change. Every new signal must pass this test.
+- `tests/test_no_lookahead.py`: perturb or shuffle all data after $t$ and assert that signals and weights at $t$ don't change. Every new signal must pass this test.
 - Use only trading-calendar-aware date logic (`data/calendar.py`), never naive `pd.bdate_range`.
 
 ---
@@ -128,9 +128,10 @@ uv run arjuna shortfall --env paper       # paper fills vs the backtest's openin
 ## Conventions
 
 - Type hints everywhere. Pydantic for config, and frozen dataclasses for domain objects (`Order`, `Fill`, `Position`).
-- Returns are **simple daily returns** unless a name says `log_`. Volatility is **annualised** with √252 unless suffixed `_daily`.
+- Returns are **simple daily returns** unless a name says `log_`. Volatility is **annualised** with $\sqrt{252}$ unless suffixed `_daily`.
 - Weights are fractions of NAV. Positive means long.
-- Every backtest/sweep/walk-forward run is appended to the **trial ledger** (`research/trial_ledger.py`) with its config hash, date range and Sharpe. The deflated Sharpe ratio reads N from this ledger, so never bypass it.
+- Every backtest/sweep/walk-forward run is appended to the **trial ledger** (`research/trial_ledger.py`) with its config hash, date range and Sharpe. The deflated Sharpe ratio reads $N$ from this ledger, so never bypass it.
+- **Maths in markdown is LaTeX, written for GitHub's renderer.** Display maths goes in a ```` ```math ```` fence at the top level, never inside a list item (GitHub leaves it as code there if the list has inline maths). In a multi-line fence, start each new row with `\\` rather than ending the previous one with it. Inline maths is `$...$`, and GitHub mangles some of it: no `\,` `\{` `\%` `\_` (backslash before punctuation is stripped), no `%` `<` `>` `&` (use `\lt`, `\le`, `\lvert x \rvert`, `\lbrace`), no `_` straight after `}` or `)` (it can pair up as italics), no letter or digit straight after the closing `$`, and no currency `$` on the same line. Put anything that breaks these rules in a display fence.
 - Use structured logs (`structlog`) with a `run_id` on every line.
 - Small PR-sized changes, each with tests. Record any architectural decision as a short ADR in `docs/decisions/`.
 - Keep `notebooks/` out of the import graph. If notebook code is worth keeping, move it into `src/` with tests.

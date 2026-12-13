@@ -4,7 +4,7 @@
 
 ## Intuition
 "Time-series" momentum compares an asset only with its own past: has it gone up or down over
-the last L days? If up, expect a little more up; if down, a little more down. (This differs from
+the last $L$ days? If up, expect a little more up; if down, a little more down. (This differs from
 *cross-sectional* momentum, which ranks assets against each other.) Trends persist because
 information spreads slowly, investors under-react and then pile in, and big players
 like central banks and hedgers move gradually.
@@ -14,33 +14,45 @@ One lookback is a fragile bet on one speed of trend. Averaging 1, 3, 6 and 12 mo
 when they don't.
 
 ## Formula
-With r(t−L, t) the total return from the close L sessions before t to the close of t (dividends
-included, compounded from daily returns) and σₜ the annualised EWMA vol known at t, floored at
-`vol.min_vol` (the same σ sizing uses; PLAN.md §1):
+With $r_{t-L,t}$ the total return from the close $L$ sessions before $t$ to the close of $t$
+(dividends included, compounded from daily returns) and $\sigma_t$ the annualised EWMA vol known
+at $t$, floored at `vol.min_vol` (the same $\sigma$ sizing uses; PLAN.md §1), the **sign** signal is
 
-- **sign:** s_L = sign(r(t−L, t)) ∈ {−1, 0, +1}
-- **scaled:** s_L = clip( r(t−L, t) / (σₜ · √(L/252)), −2, 2 ) / 2 ∈ [−1, 1]
+```math
+s_L = \operatorname{sign}\left(r_{t-L,t}\right) \in \{-1, 0, +1\}
+```
 
-Signal = average of s_L over the lookbacks, in [−1, 1].
+and the **scaled** signal is
 
-**Sign signal values.** With four lookbacks the sum of four ±1s is −4, −2, 0, 2 or 4, so the
-signal is one of **−1, −0.5, 0, +0.5, +1**. A return of exactly 0% gives sign 0 and could add
-±0.25 / ±0.75, but that essentially never happens with real prices.
+```math
+s_L = \frac{1}{2}\operatorname{clip}\left(\frac{r_{t-L,t}}{\sigma_t \sqrt{L/252}},\ -2,\ 2\right) \in [-1, 1].
+```
+
+The signal is the average of $s_L$ over the set of lookbacks $\mathcal{L}$, in $[-1, 1]$:
+
+```math
+s = \frac{1}{\lvert \mathcal{L} \rvert} \sum_{L \in \mathcal{L}} s_L, \qquad \mathcal{L} = \{21, 63, 126, 252\}.
+```
+
+**Sign signal values.** With four lookbacks the sum of four values of $\pm 1$ is $-4$, $-2$, $0$,
+$2$ or $4$, so the signal is one of **−1, −0.5, 0, +0.5, +1**. A return of exactly 0% gives sign 0 and could add
+$\pm 0.25$ or $\pm 0.75$, but that essentially never happens with real prices.
 - +1: up over all four horizons. +0.5: three up, one down (e.g. a long uptrend with a recent
   pullback). 0: split 2–2, no clear trend.
-- Long-only (`allow_short: false`): any signal ≤ 0 becomes weight 0, meaning hold none. That is
+- Long-only (`allow_short: false`): any signal $s \le 0$ becomes weight 0, meaning hold none. That is
   "sell" only if we currently hold it. We never go short.
 
-**Scaled signal.** σ·√(L/252) is the typical size of an L-day move (vol grows with √time when
-daily returns are independent), so the ratio is "how many standard deviations was this move?".
-Example, +5% over 63 days:
-- IEF, σ = 6%: typical 63-day move = 6% × √(63/252) = 3%, so 5/3 = 1.67 sd, giving s = 0.83.
-- GLD, σ = 15%: typical move = 7.5%, so 0.67 sd, giving s = 0.33.
+**Scaled signal.** $\sigma \sqrt{L/252}$ is the typical size of an $L$-day move (vol grows with
+$\sqrt{\text{time}}$ when daily returns are independent), so the ratio is "how many standard
+deviations was this move?". Example, +5% over 63 days:
+- IEF, $\sigma$ = 6%: typical 63-day move = 6% × $\sqrt{63/252}$ = 3%, so $5/3 = 1.67$ sd, giving
+  $s = 0.83$.
+- GLD, $\sigma$ = 15%: typical move = 7.5%, so 0.67 sd, giving $s = 0.33$.
 
-The same 5% is a strong trend for a quiet bond fund and noise for gold. The clip at ±2 sd stops one
-crash or melt-up from dominating; halving puts each lookback in [−1, 1].
+The same 5% is a strong trend for a quiet bond fund and noise for gold. The clip at $\pm 2$ sd stops
+one crash or melt-up from dominating; halving puts each lookback in $[-1, 1]$.
 
-**Insufficient history:** NaN (so weight 0) unless every lookback has L returns and σ is known.
+**Insufficient history:** NaN (so weight 0) unless every lookback has $L$ returns and $\sigma$ is known.
 Never average over only the lookbacks that happen to be available (PLAN.md §1).
 
 ## Real data (Tiingo, 12 ETFs)
@@ -58,7 +70,7 @@ Never average over only the lookbacks that happen to be available (PLAN.md §1).
 ## Assumptions
 - Returns are positively autocorrelated over 1–12 months, i.e. trends persist. This is the bet.
 - Past trends in these asset classes continue to persist out of sample.
-- For `scaled`: vol scales with √time, which assumes independent daily returns. That's slightly at
+- For `scaled`: vol scales with $\sqrt{\text{time}}$, which assumes independent daily returns. That's slightly at
   odds with the trend assumption, but a fine approximation for normalising.
 
 ## How it breaks
@@ -69,7 +81,7 @@ Never average over only the lookbacks that happen to be available (PLAN.md §1).
 - **Crowding:** many trend followers on the same signals can exit together and amplify moves.
 - **Long-only removes half the edge:** in a bear market the best a long-only trend follower can
   do is be flat, not profit from the fall.
-- **Overfitting the lookbacks:** tuning L to the backtest is easy and dangerous. Phase 3 sweeps
+- **Overfitting the lookbacks:** tuning $L$ to the backtest is easy and dangerous. Phase 3 sweeps
   and the deflated Sharpe ratio exist to catch this.
 
 ## Reference

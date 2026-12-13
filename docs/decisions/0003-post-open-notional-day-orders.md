@@ -5,8 +5,8 @@
 
 ## Context
 
-The original timing rule was: signal on the close of *t*, execute with market-on-open orders
-(`time_in_force=opg`) at the open of *t+1*. With small live capital, whole-share rounding is
+The original timing rule was: signal on the close of $t$, execute with market-on-open orders
+(`time_in_force=opg`) at the open of $t+1$. With small live capital, whole-share rounding is
 coarse (one SPY share ≈ 15% of a $4k account). That breaks the 2% no-trade band and the 1%
 reconcile tolerance, so we need fractional shares.
 
@@ -22,15 +22,15 @@ available as a later config change.
 
 ## Decision
 
-- Signals are still computed on the close of day *t*.
+- Signals are still computed on the close of day $t$.
 - Orders are sent as **market orders with `time_in_force=day` and a `notional` (USD) amount**,
-  a few minutes after the open of *t+1* (~09:31–09:35 ET).
+  a few minutes after the open of $t+1$ (~09:31–09:35 ET).
 - The runner becomes two scheduled jobs: **plan** after the close (21:30 UK) saves target
   weights and planned notionals; **submit** at ~09:31 America/New_York on the next trading day (schedule in New York time; UK and US clocks change on different dates), re-checks the kill
   switch, reconciles, recomputes notionals from current NAV, runs pre-trade checks and sends.
 - Every symbol must have `fractionable = true` on Alpaca. The broker adapter checks this, and a
   non-fractionable symbol is a pre-trade error, not a silent fallback to whole shares.
-- The **backtest still fills at the open of *t+1***, plus a configurable extra slippage
+- The **backtest still fills at the open of $t+1$**, plus a configurable extra slippage
   to cover the gap between the official open and the post-open fill.
 
 ## Consequences

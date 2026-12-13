@@ -25,7 +25,7 @@ after the open, as dollar amounts (ADR 0003), and the pre-trade limits decided i
   (`rebalance_order_prefix`). They stay the same if a rebalance is retried, so the broker
   refuses an order already sent. A run_id would change on every retry and let duplicates
   through. The runner (slice 3) treats an "id already used" rejection as already sent.
-- **Inputs:** targets must be finite and >= 0 (long/flat), and every held symbol needs one;
+- **Inputs:** targets must be finite and $\ge 0$ (long/flat), and every held symbol needs one;
   otherwise it's an error (reconciliation should have caught it first).
 - **Live costs:** the buy fit uses zero cost rates, because Alpaca charges no commission and
   the spread shows up in the fill price.

@@ -17,7 +17,8 @@ fills from the broker to settle batches but didn't keep them.
 - **Yardstick: the official open** of the trade date, from the price cache: the price the
   backtest trades at. Not the decision close, because the backtest already includes the
   overnight move (docs/concepts/implementation-shortfall.md).
-- **Per fill:** s × (fill − open) / open × 10,000 bp, s = +1 buy, −1 sell; positive is a cost.
+- **Per fill:** $s \times (\text{fill} - \text{open}) / \text{open} \times 10{,}000$ bp, with
+  $s = +1$ for a buy and $-1$ for a sell; positive is a cost.
 - **Summary:** dollar-weighted (dollars lost against the open / dollars traded at the open),
   next to the backtest's modelled cost for the same fills (`backtest/costs.py`: half spread +
   slippage + extra slippage + commission), weighted the same way.

@@ -14,8 +14,8 @@ history each day, and where the weekly schedule and the no-trade band live.
 
 `strategies/base.py` defines a `Strategy` protocol with two methods:
 
-- `weight_history(history, config) -> DataFrame`: targets for every session at once. Row t may
-  use only rows up to t. The backtest calls this once.
+- `weight_history(history, config) -> DataFrame`: targets for every session at once. Row $t$ may
+  use only rows up to $t$. The backtest calls this once.
 - `target_weights(history, current_weights, config) -> Series`: the last row of the above. The
   live runner calls this on history up to today.
 

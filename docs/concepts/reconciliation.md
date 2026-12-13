@@ -17,12 +17,14 @@ shares were moved in by hand), trading would undo a real decision. If the accoun
 (say, an order Arjuna didn't send), trading would hide the evidence.
 
 ## The formula
-For each symbol, with N the account's NAV and p the current price:
+For each symbol, with $N$ the account's NAV and $p$ the current price:
 
-    gap = |broker shares − expected shares| × p / N
+```math
+\text{gap} = \frac{\lvert \text{broker shares} - \text{expected shares} \rvert \times p}{N}
+```
 
-The runner halts if gap > tolerance (`risk.reconcile_tolerance`, 0.01 in paper and live) for any
-symbol.
+The runner halts if $\text{gap} \gt \text{tolerance}$ (`risk.reconcile_tolerance`, 0.01 in paper
+and live) for any symbol.
 
 *Worked (learning log 2026-12-07):*
 - The record says 100 SPY. The broker has 103. SPY is $500 and NAV is $100,000.
@@ -53,7 +55,7 @@ Expected shares come from two parts:
   runner halts even for a tiny amount: there's no broker price to value the gap, and a
   vanished position needs a human anyway.
 - **Too tight a tolerance** halts on noise. Floating-point noise in fractional shares (around
-  1e-9 shares) is far inside 0.01, but a much tighter setting could trip on it.
+  $10^{-9}$ shares) is far inside 0.01, but a much tighter setting could trip on it.
 - **Too loose a tolerance** lets a real error trade on. At 0.01, an unexplained position of up
   to 1% of NAV passes, and then the planner trades it toward target as if Arjuna had chosen it.
 - **A gap inside the tolerance doesn't go away.** The record keeps its own count. In the

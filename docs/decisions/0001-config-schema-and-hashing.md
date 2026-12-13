@@ -29,7 +29,7 @@ the *effective* configuration changes.
 - Changing a default in `schema.py` changes the hash of every config relying on it. That
   is intended: the effective strategy changed.
 - Cosmetic fields (`name`, asset display names) are included in the hash. Renaming a
-  config therefore counts as a new trial. This over-counts N for the deflated Sharpe,
+  config therefore counts as a new trial. This over-counts $N$ for the deflated Sharpe,
   which errs on the conservative side; revisit if it becomes noisy.
 - Floats are hashed via their JSON repr, so `0.1` and `0.10` hash the same, but
   `0.1` vs `0.1000000001` do not. That's fine for hand-written configs.

@@ -14,18 +14,31 @@ record that no choice ever looked at.
 - **Out-of-sample (OOS):** the test year, where the choice is judged.
 - **Anchored window:** train on every year from the start (the window grows). Stable choices,
   slow to adapt.
-- **Rolling window:** train on the last N years only. Adapts faster, but a 5-year Sharpe has a
-  standard error of about 0.23 × √(19/5) ≈ **0.46**, so it chases noise.
+- **Rolling window:** train on the last $N$ years only. Adapts faster, but a 5-year Sharpe has a
+  standard error of about $0.23 \times \sqrt{19/5} \approx$ **0.46**, so it chases noise.
 
 ## Formulas
-For each test year Y (with at least `train_years` years before it):
+For each test year $Y$ (with at least `train_years` years before it), the chosen config is
 
-    chosen_Y  = argmax over grid configs c of Sharpe(returns_c over the training years)
-    OOS track = concat over Y of returns_{chosen_Y} during Y
+```math
+c^\ast_Y = \operatorname*{arg\,max}_{c \,\in\, \text{grid}} \operatorname{Sharpe}\left(\text{returns of } c \text{ over the training years}\right)
+```
 
-- **OOS / IS Sharpe** = Sharpe(OOS track) ÷ mean over Y of Sharpe(chosen_Y on its training years).
-  Near 1: what was chosen kept working. Well below 1: the choice fitted noise, *or* the strategy
-  got worse later. The ratio can't tell those apart, hence the next comparison.
+and the out-of-sample track stitches the chosen configs' test years together:
+
+```math
+\text{OOS track} = \operatorname{concat}_{Y} \left(\text{returns of } c^\ast_Y \text{ during } Y\right)
+```
+
+The **OOS / IS Sharpe** is
+
+```math
+\frac{\operatorname{Sharpe}(\text{OOS track})}{\operatorname{mean}_{Y} \operatorname{Sharpe}\left(c^\ast_Y \text{ over its training years}\right)}
+```
+
+Near 1: what was chosen kept working. Well below 1: the choice fitted noise, *or* the strategy
+got worse later. The ratio can't tell those apart, hence the next comparison.
+
 - **Walk-forward vs base config** over the same OOS years: if walk-forward doesn't beat simply
   never tuning, tuning adds nothing.
 
@@ -47,7 +60,7 @@ For each test year Y (with at least `train_years` years before it):
   the noise. The honest conclusion is "the defaults are fine", not "use band 0.03".
 - **Anchored is steady, rolling jumps.** Anchored chose (0.08, 40) for 2013 to 2021, then
   (0.03, 20) from 2022. Rolling switched 5 times, and its in-sample Sharpes ranged from 0.39 to
-  1.09: that's the ±0.46 noise of a 5-year window, visible in the table.
+  1.09: that's the $\pm 0.46$ noise of a 5-year window, visible in the table.
 - **The "best" setting moves.** The full-sample sweep favoured a narrow band; the years before
   2013 favoured the widest (0.08). Another sign the differences are noise.
 
@@ -65,7 +78,7 @@ For each test year Y (with at least `train_years` years before it):
 - **Few, short test periods:** each OOS year's Sharpe is very noisy; only the stitched track
   means much, and 14 years of it still has a standard error of ≈ 0.27.
 - **Re-running walk-forwards until one looks good** is selection again. Each procedure is in the
-  ledger (kind `walkforward`), so it counts towards N.
+  ledger (kind `walkforward`), so it counts towards $N$.
 - **Regime changes inside a test year** aren't adapted to until the next fold.
 - A flat plateau makes walk-forward look good almost automatically. It's a strong test of
   *fragile* parameters, a weak test of whether the strategy itself has an edge; that's the
