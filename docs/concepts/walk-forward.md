@@ -21,19 +21,19 @@ record that no choice ever looked at.
 For each test year $Y$ (with at least `train_years` years before it), the chosen config is
 
 ```math
-c^\ast_Y = \operatorname*{arg\,max}_{c \,\in\, \text{grid}} \operatorname{Sharpe}\left(\text{returns of } c \text{ over the training years}\right)
+c^\ast_Y = \arg\max_{c \,\in\, \text{grid}}\ \mathrm{Sharpe}\left(\text{returns of } c \text{ over the training years}\right)
 ```
 
 and the out-of-sample track stitches the chosen configs' test years together:
 
 ```math
-\text{OOS track} = \operatorname{concat}_{Y} \left(\text{returns of } c^\ast_Y \text{ during } Y\right)
+\text{OOS track} = \mathrm{concat}_{Y} \left(\text{returns of } c^\ast_Y \text{ during } Y\right)
 ```
 
 The **OOS / IS Sharpe** is
 
 ```math
-\frac{\operatorname{Sharpe}(\text{OOS track})}{\operatorname{mean}_{Y} \operatorname{Sharpe}\left(c^\ast_Y \text{ over its training years}\right)}
+\frac{\mathrm{Sharpe}(\text{OOS track})}{\mathrm{mean}_{Y}\ \mathrm{Sharpe}\left(c^\ast_Y \text{ over its training years}\right)}
 ```
 
 Near 1: what was chosen kept working. Well below 1: the choice fitted noise, *or* the strategy

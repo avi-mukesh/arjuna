@@ -19,13 +19,13 @@ With $r_{t-L,t}$ the total return from the close $L$ sessions before $t$ to the 
 at $t$, floored at `vol.min_vol` (the same $\sigma$ sizing uses; PLAN.md §1), the **sign** signal is
 
 ```math
-s_L = \operatorname{sign}\left(r_{t-L,t}\right) \in \{-1, 0, +1\}
+s_L = \mathrm{sign}\left(r_{t-L,t}\right) \in \{-1, 0, +1\}
 ```
 
 and the **scaled** signal is
 
 ```math
-s_L = \frac{1}{2}\operatorname{clip}\left(\frac{r_{t-L,t}}{\sigma_t \sqrt{L/252}},\ -2,\ 2\right) \in [-1, 1].
+s_L = \frac{1}{2}\,\mathrm{clip}\left(\frac{r_{t-L,t}}{\sigma_t \sqrt{L/252}},\ -2,\ 2\right) \in [-1, 1].
 ```
 
 The signal is the average of $s_L$ over the set of lookbacks $\mathcal{L}$, in $[-1, 1]$:

@@ -14,9 +14,9 @@ periods, correlation to SPY)?
 ```math
 \begin{aligned}
 \text{CAGR} &= \left( \prod_{t=1}^{n} (1 + r_t) \right)^{252/n} - 1
-\\ \text{Volatility} &= \operatorname{std}(r)\,\sqrt{252}
-\\ \text{Sharpe} &= \frac{\operatorname{mean}(r)}{\operatorname{std}(r)}\,\sqrt{252}
-\\ \text{Sortino} &= \frac{\operatorname{mean}(r)}{\sqrt{\operatorname{mean}\left(\min(r, 0)^2\right)}}\,\sqrt{252}
+\\ \text{Volatility} &= \mathrm{std}(r)\,\sqrt{252}
+\\ \text{Sharpe} &= \frac{\mathrm{mean}(r)}{\mathrm{std}(r)}\,\sqrt{252}
+\\ \text{Sortino} &= \frac{\mathrm{mean}(r)}{\sqrt{\mathrm{mean}\left(\min(r, 0)^2\right)}}\,\sqrt{252}
 \\ \text{Drawdown}_t &= \frac{\text{NAV}_t}{\max_{\tau \le t} \text{NAV}_\tau} - 1
 \\ \text{Calmar} &= \frac{\text{CAGR}}{\lvert \text{max drawdown} \rvert}
 \\ \text{Cost drag} &= \text{CAGR}_{\text{gross}} - \text{CAGR}_{\text{net}}

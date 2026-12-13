@@ -248,7 +248,7 @@ deflated Sharpe ratio adjusts for skew and kurtosis.
 is about (Lo, 2002)
 
 ```math
-\operatorname{SE}(\mathrm{SR}) \approx \sqrt{\frac{1 + \mathrm{SR}^2 / 2}{T}}
+\mathrm{SE}(\mathrm{SR}) \approx \sqrt{\frac{1 + \mathrm{SR}^2 / 2}{T}}
 ```
 
 With $\mathrm{SR} = 0.76$ and $T = 18.9$ that's ≈ 0.26, so a rough 95% range is 0.24 to 1.28. A gap of 0.03 is far inside it. What *is* structural is the drawdown

@@ -20,13 +20,13 @@ with $r_{t-L,t}$ the asset's total return over the last $L$ sessions and $\sigma
 `signal_type: sign` gives
 
 ```math
-s_{i,L} = \operatorname{sign}\left(r_{t-L,t}\right)
+s_{i,L} = \mathrm{sign}\left(r_{t-L,t}\right)
 ```
 
 and `signal_type: scaled` gives
 
 ```math
-s_{i,L} = \frac{1}{2}\operatorname{clip}\left(\frac{r_{t-L,t}}{\sigma_i \sqrt{L/252}},\ -2,\ 2\right)
+s_{i,L} = \frac{1}{2}\,\mathrm{clip}\left(\frac{r_{t-L,t}}{\sigma_i \sqrt{L/252}},\ -2,\ 2\right)
 ```
 
 The final signal $s_i$ for each asset is the average of $s_{i,L}$ across lookbacks, so it lies in $[-1, 1]$.
